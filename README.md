@@ -4,6 +4,8 @@
 
 技术栈：Electron + 原生 ES Module + three.js。后端全部在 Node（主进程），前端不依赖打包器。
 
+仓库：https://github.com/starfield2026yy/Anvil-Explorer-Launcher
+
 ---
 
 ## 许可证
@@ -463,6 +465,7 @@ CurseForge 的指纹反查（`POST /v1/fingerprints/432`）需要自己算 Murmu
 - 设置页新增**固化到打包配置**：填一次就写进 `package.json`，之后你自己打出来的 EXE 里 `client_id` 已经内置，别人拿到就能直接登，不用去 Azure。
 - 粘贴容错：整段「应用程序(客户端) ID：xxxx」也能识别，自动抠出 GUID。
 - 账号页弹窗改成「还差一个 client_id」，带**打开 Azure 申请页**和「两步就能拿到」说明；文案里直说：不能用别人启动器注册的 ID（会被吊销），但你自己注册一次就能固化成"内置"。
+- **关于「社区通用 client_id」**：说法是真的，来源是 HMCL 早期用过的微软官方启动器 ID `00000000402b5328`。但 2026-12 实测，拿它请求 `POST login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` 返回 `AADSTS700016`（应用已不在目录里），这条路已经死了。所以 AEL **不做失效 ID 兜底**——塞进去只会让用户点登录先撞一个看不懂的报错。零配置体验靠 `package.json` 固化：注册一次，之后所有人免填。
 
 ## v32：资源包兜底真的落地，输入法双向入口
 

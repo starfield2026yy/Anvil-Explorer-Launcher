@@ -340,15 +340,15 @@ export function renderSettings(data, ctx) {
     p.style.flexDirection = 'column';
     p.style.alignItems = 'stretch';
     const src = state.config.msClientIdSource;
-    const srcText = !(state.config.msClientId || '')
+    const srcText = (!(state.config.msClientId || '') || src === 'none')
       ? '还没配置，微软登录不可用'
-      : { manual: '来源：设置页手填', package: '来源：package.json（打包后所有用户免填）', env: '来源：环境变量 AEL_CLIENT_ID' }[src] || '已配置';
+      : { manual: '来源：设置页手填', package: '来源：package.json（打包后所有用户免填）', env: '来源：环境变量 AEL_CLIENT_ID', community: '来源：公共 ID（微软官方启动器，社区一直在用；被限流就换成自己注册的）' }[src] || '已配置';
     p.innerHTML = `
       <div class="sr-title">微软 client_id</div>
-      <div class="sr-sub">微软登录必须带一个 Azure 应用 ID。填一次并「固化到打包配置」，你自己打出来的 EXE 就是开箱即用的，别人不用再填。</div>
+      <div class="sr-sub">微软登录必须带一个 Azure 应用 ID，社区传的公共 ID 已被微软停用（我实测过，不可用）。填一次、点「固化到打包配置」写进 package.json，之后打出来的 EXE 谁都免填。</div>
       <div class="sr-sub" style="margin-top:6px;opacity:.75" id="msSrc">${srcText}</div>
       <div id="msClientRow" style="display:flex;gap:8px;margin-top:12px;align-items:center">
-        <input id="msClient" class="m-input" style="flex:1;min-width:0" placeholder="粘贴应用程序(客户端) ID，或整段说明文字都行" value="${(state.config.msClientId || '').replace(/"/g, '&quot;')}" />
+        <input id="msClient" class="m-input" style="flex:1;min-width:0" placeholder="粘贴应用程序(客户端) ID，或整段说明文字都行" value="${(state.config.msClientIdSource === 'manual' ? (state.config.msClientId || '') : '').replace(/"/g, '&quot;')}" />
       </div>`;
     const input = p.querySelector('#msClient');
     const save = capsule({ label: '保存', cls: 'sm selected', onClick: async () => {
@@ -358,7 +358,7 @@ export function renderSettings(data, ctx) {
       state.config.msClientIdSource = v ? 'manual' : 'none';
       const srcEl = p.querySelector('#msSrc');
       if (srcEl) srcEl.textContent = v ? '来源：设置页手填' : '还没配置，微软登录不可用';
-      toast(v ? '已保存，可以去账号页登录了' : '已清空，微软登录不可用');
+      toast(v ? '已保存，可以登录了' : '已清空，微软登录不可用');
     } });
     p.querySelector('#msClientRow').appendChild(save);
     const bake = capsule({ label: '固化到打包配置', cls: 'sm', onClick: async () => {
@@ -420,6 +420,21 @@ export function renderSettings(data, ctx) {
         <div class="sr-sub" style="margin-top:6px">本项目以 AGPL-3.0 发布，许可证全文随程序附带（LICENSE 文件），源码随程序提供。AGPL 第 13 条：把它作为网络服务提供时，服务使用者有权获取对应源码。</div>
         <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
       </div>`;
+    const repoUrl = 'https://github.com/starfield2026yy/Anvil-Explorer-Launcher';
+    const repo = document.createElement('div');
+    repo.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px';
+    repo.innerHTML = `<div class="sr-sub" style="flex:1;min-width:220px;word-break:break-all">GitHub 仓库：<span id="repoUrl" style="cursor:pointer;text-decoration:underline">${repoUrl}</span></div>`;
+    const open = capsule({ label: '打开仓库', cls: 'sm', onClick: () => W.openUrl(repoUrl) });
+    const copy = capsule({ label: '复制地址', cls: 'sm', onClick: async () => {
+      try { await navigator.clipboard.writeText(repoUrl); toast('仓库地址已复制'); }
+      catch { toast('复制失败，手动选一下文字'); }
+    } });
+    repo.append(open, copy);
+    repo.querySelector('#repoUrl').addEventListener('click', () => W.openUrl(repoUrl));
+    // 放进左侧文字列，占满整行，别跟许可证正文挤在一起
+    const main = p.querySelector('.sr-main') || p;
+    repo.style.marginTop = '16px';
+    main.appendChild(repo);
     return p;
   }
 
