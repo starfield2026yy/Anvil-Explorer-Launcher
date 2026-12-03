@@ -1,0 +1,43 @@
+# ===== 依赖目录 =====
+node_modules/
+.pnp
+.pnp.js
+
+# ===== 构建产物 / 打包输出 =====
+dist/
+out/
+build/
+*.asar
+*.asar.unpacked
+
+# ===== 运行时配置与用户数据（含登录凭据，禁止提交）======
+config.json
+ael.json
+*.tmp
+*.log
+logs/
+
+# ===== 环境变量与密钥 =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ===== 编辑器 / 系统文件 =====
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== 测试 / 缓存 =====
+coverage/
+.nyc_output/
+.cache/

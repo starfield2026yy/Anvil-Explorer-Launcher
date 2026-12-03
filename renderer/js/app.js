@@ -1,0 +1,183 @@
+// 应用外壳：状态、导航、壁纸、路由
+import { icon, capsule, toast } from './ui.js';
+import { renderStart } from './views/start.js';
+import { renderAccounts } from './views/accounts.js';
+import { renderVersions } from './views/versions.js';
+import { renderDownload } from './views/download.js';
+import { renderLink } from './views/link.js';
+import { renderSettings } from './views/settings.js';
+import { renderInstance } from './views/instance.js';
+
+export const state = {
+  config: {},
+  accounts: [],
+  instances: [],
+  java: [],
+  wallpapers: [],
+  gameDir: '',
+  page: 'start',
+  pageData: null,
+  cleanups: [],
+};
+
+const W = window.ael;
+
+const NAV = [
+  { id: 'start', label: '开始', icon: 'play' },
+  { id: 'download', label: '下载', icon: 'download' },
+  { id: 'versions', label: '版本', icon: 'box' },
+  { id: 'link', label: '联机', icon: 'link' },
+  { id: 'settings', label: '设置', icon: 'gear' },
+];
+
+const VIEWS = {
+  start: renderStart,
+  accounts: renderAccounts,
+  versions: renderVersions,
+  download: renderDownload,
+  link: renderLink,
+  settings: renderSettings,
+  instance: renderInstance,
+};
+
+function renderNav() {
+  const nav = document.getElementById('nav');
+  nav.innerHTML = '';
+  for (const item of NAV) {
+    const btn = capsule({
+      label: item.label,
+      icon: item.icon,
+      selected: state.page === item.id,
+      onClick: () => navigate(item.id),
+    });
+    btn.dataset.page = item.id;
+    nav.appendChild(btn);
+  }
+}
+
+export function navigate(page, data = null) {
+  state.page = page;
+  state.pageData = data;
+  state.cleanups.forEach((fn) => { try { fn(); } catch {} });
+  state.cleanups = [];
+  renderNav();
+
+  const stage = document.getElementById('stage');
+  stage.innerHTML = '';
+  const fn = VIEWS[page] || VIEWS.start;
+  const node = fn(data, { navigate, toast, cleanup: (f) => state.cleanups.push(f) });
+  if (Array.isArray(node)) node.forEach((n) => n && stage.appendChild(n));
+  else if (node) stage.appendChild(node);
+}
+
+export async function refresh(field) {
+  if (field === 'accounts') state.accounts = (await W.getConfig('accounts')) || [];
+  if (field === 'instances') state.instances = await W.listInstances();
+}
+
+/* ---------------- 壁纸 ---------------- */
+
+export function applyWallpaper() {
+  const wp = state.config.wallpaper || { type: 'builtin', id: 1 };
+  const box = document.getElementById('wallpaper');
+  if (wp.type === 'custom' && wp.rel) {
+    box.style.backgroundImage = `url("/media/${wp.rel}")`;
+  } else {
+    const item = state.wallpapers.find((w) => w.id === (wp.id || 1)) || state.wallpapers[0];
+    box.style.backgroundImage = item ? `url("${item.url}")` : 'none';
+  }
+}
+
+export async function setWallpaper(patch) {
+  const wp = { ...(state.config.wallpaper || {}), ...patch };
+  state.config.wallpaper = wp;
+  await W.setConfig('wallpaper', wp);
+  applyWallpaper();
+}
+
+/* ---------------- 启动 ---------------- */
+
+
+/* 动画兜底：某些环境（远程桌面/关闭动画/GPU 受限）里 CSS 动画可能不推进，
+   1.4s 后无条件把首屏文字与图标推到可见状态，避免开场白字一片黑 */
+setTimeout(() => {
+  document.querySelectorAll('.splash-logo, .splash-name, .splash-slogan').forEach((el) => {
+    el.style.animation = 'none';
+    el.style.opacity = '1';
+    el.style.transform = 'none';
+  });
+}, 1400);
+
+/* 开启动画：最少停留到动画播完，再做淡出 */
+const SPLASH_MIN = 2100;
+const splashStart = performance.now();
+let splashHidden = false;
+function hideSplash() {
+  if (splashHidden) return;
+  splashHidden = true;
+  const box = document.getElementById('splash');
+  if (!box) return;
+  const left = Math.max(0, SPLASH_MIN - (performance.now() - splashStart));
+  setTimeout(() => {
+    box.classList.add('out');
+    setTimeout(() => box.remove(), 600);
+  }, left);
+}
+
+/* 初始化失败时的兜底界面：不留白屏 */
+function showFatal(err) {
+  const box = document.createElement('div');
+  box.className = 'fatal';
+  box.innerHTML = `
+    <div class="fatal-card">
+      <h2>启动器初始化失败</h2>
+      <p class="fatal-msg"></p>
+      <p class="fatal-hint">配置或 Java 环境读取出错时会出现这个提示。可以先点重试，如果一直失败，把下面的信息发给开发者。</p>
+      <div class="fatal-actions">
+        <button class="fatal-btn primary" id="fatalRetry">重试</button>
+        <button class="fatal-btn" id="fatalClose">关闭程序</button>
+      </div>
+    </div>`;
+  box.querySelector('.fatal-msg').textContent = (err && (err.message || String(err))) || '未知错误';
+  document.body.appendChild(box);
+  box.querySelector('#fatalRetry').onclick = () => location.reload();
+  box.querySelector('#fatalClose').onclick = () => { try { W.close(); } catch {} };
+}
+
+async function boot() {
+  let data;
+  try {
+    data = await W.bootstrap();
+  } catch (e) {
+    hideSplash();
+    showFatal(e);
+    document.title = 'AEL — 初始化失败';
+    return;
+  }
+  Object.assign(state, {
+    config: data.config,
+    accounts: data.accounts,
+    instances: data.instances,
+    java: data.java,
+    wallpapers: data.wallpapers,
+    gameDir: data.gameDir,
+  });
+
+  try {
+    applyWallpaper();
+    renderNav();
+
+    document.getElementById('btnMin').addEventListener('click', () => W.minimize());
+    document.getElementById('btnClose').addEventListener('click', () => W.close());
+
+    const initial = new URLSearchParams(location.search).get('page');
+    navigate(initial && VIEWS[initial] ? initial : 'start');
+  } catch (e) {
+    // 界面渲染阶段的错误也要可见，不能停在半截白屏
+    showFatal(e);
+  }
+
+  hideSplash();
+}
+
+window.addEventListener('DOMContentLoaded', boot);

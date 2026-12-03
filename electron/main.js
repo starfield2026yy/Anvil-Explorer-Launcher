@@ -1,0 +1,1377 @@
+// AEL 主进程：窗口、本地资源服务、IPC、启动编排
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+
+const Store = require('./core/store');
+const net = require('./core/net');
+const clientid = require('./clientid');
+const versions = require('./core/versions');
+const installer = require('./core/install');
+const modrinth = require('./core/modrinth');
+const curseforge = require('./core/curseforge');
+const remoteicon = require('./core/remoteicon');
+const launcher = require('./core/launch');
+const javaUtil = require('./core/java');
+const javaauto = require('./core/javaauto');
+const javart = require('./core/javaruntime');
+const skinCore = require('./core/skin');
+const loaders = require('./core/loaders');
+const modpack = require('./core/modpack');
+const auth = require('./core/auth');
+const terracotta = require('./core/terracotta');
+const jarmeta = require('./core/jarmeta');
+const inputFix = require('./core/input');
+const skinpack = require('./core/skinpack');
+
+const ROOT = path.join(__dirname, '..');
+const ASSETS = path.join(ROOT, 'assets');
+const RENDERER = path.join(ROOT, 'renderer');
+
+let win = null;
+let store = null;
+let httpServer = null;
+
+/* ---------------- 配置 ---------------- */
+
+function legacyRoot() { return app.getPath('userData'); }
+
+/** 软件本体所在目录：便携版必须用 PORTABLE_EXECUTABLE_DIR，否则 exe 在 %TEMP% 里会被清掉 */
+function appBaseDir() {
+  if (process.env.PORTABLE_EXECUTABLE_DIR) return process.env.PORTABLE_EXECUTABLE_DIR;
+  try { return path.dirname(app.getPath('exe')); } catch { return process.cwd(); }
+}
+
+/** 默认数据目录：软件本体所在目录旁边的 AnvilExplorerData，不再一股脑塞 C 盘 AppData */
+function defaultRoot() {
+  try {
+    const d = path.join(appBaseDir(), 'AnvilExplorerData');
+    fs.mkdirSync(d, { recursive: true });
+    fs.accessSync(d, fs.constants.W_OK);
+    return d;
+  } catch {
+    return legacyRoot();
+  }
+}
+
+function hasGameData(dir) {
+  try {
+    return fs.existsSync(path.join(dir, 'minecraft')) || fs.existsSync(path.join(dir, 'java'));
+  } catch { return false; }
+}
+
+function dirSize(dir) {
+  let total = 0;
+  const walk = (p) => {
+    let st;
+    try { st = fs.statSync(p); } catch { return; }
+    if (st.isDirectory()) {
+      let list = [];
+      try { list = fs.readdirSync(p); } catch { return; }
+      for (const f of list) walk(path.join(p, f));
+    } else total += st.size;
+  };
+  walk(dir);
+  return total;
+}
+
+function userRoot() {
+  // 注意：此时 store 可能还没建（store 自己就存在这个目录下），不能直接 store.get
+  let custom = null;
+  try { custom = store && store.get ? store.get('dataRoot') : null; } catch { custom = null; }
+  if (custom) return custom;
+  const def = defaultRoot();
+  // 老用户的数据还在 AppData：先继续用着，设置里给一键迁移，别让人以为存档丢了
+  if (def !== legacyRoot() && !hasGameData(def) && hasGameData(legacyRoot())) return legacyRoot();
+  return def;
+}
+
+const DEFAULTS = {
+  window: { width: 1180, height: 760 },
+  gameDir: '',
+  wallpaper: { type: 'builtin', id: 1, custom: '', rel: '' },
+  javaPath: '',
+  maxMemory: 4096,
+  versionIsolation: true,
+  msClientId: '',
+  curseforgeKey: '',
+  accounts: [],
+  importedJava: [],
+  selectedAccount: '',
+  instances: [],
+  selectedInstance: '',
+};
+
+/* ---------------- 本地资源服务 ---------------- */
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+function startHttpServer() {
+  return new Promise((resolve) => {
+    httpServer = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      let filePath = decodeURIComponent(url.pathname);
+
+      const roots = { '/assets': ASSETS, '/media': path.join(userRoot(), 'media') };
+      let base = RENDERER;
+      for (const [prefix, dir] of Object.entries(roots)) {
+        if (filePath.startsWith(prefix)) {
+          base = dir;
+          filePath = filePath.slice(prefix.length);
+        }
+      }
+      if (!filePath || filePath === '/') filePath = '/index.html';
+
+      const full = path.normalize(path.join(base, filePath));
+      if (!full.startsWith(base)) { res.writeHead(403); return res.end(); }
+
+      fs.readFile(full, (err, data) => {
+        if (err) { res.writeHead(404); return res.end('not found'); }
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream' });
+        res.end(data);
+      });
+    });
+    httpServer.listen(0, '127.0.0.1', () => resolve(httpServer.address().port));
+  });
+}
+
+/* ---------------- 工具 ---------------- */
+
+function gameDir() {
+  remoteicon.init(path.join(userRoot(), 'cache', 'modicons.json'));
+  return store.get('gameDir') || path.join(userRoot(), 'minecraft');
+}
+
+/** 每个实例自己的目录，模组 / 资源包 / 光影 / 存档都放这里 */
+function instanceDir(id) {
+  return path.join(gameDir(), 'versions', id || store.get('selectedInstance') || '');
+}
+
+
+/** 市场下载记录：文件 → 项目封面/名称，jar 内没有图时用它（FCL 也是这么做的） */
+function marketMetaFile(instanceId) {
+  return path.join(contentDir(instanceId), 'ael-content.json');
+}
+function readMarketMeta(instanceId) {
+  try { return JSON.parse(fs.readFileSync(marketMetaFile(instanceId), 'utf8')); } catch { return {}; }
+}
+function writeMarketMeta(instanceId, fileName, patch) {
+  const all = readMarketMeta(instanceId);
+  all[fileName] = { ...(all[fileName] || {}), ...patch };
+  try { fs.writeFileSync(marketMetaFile(instanceId), JSON.stringify(all, null, 2)); } catch {}
+}
+function forgetMarketMeta(instanceId, fileName) {
+  const all = readMarketMeta(instanceId);
+  if (all[fileName]) { delete all[fileName]; try { fs.writeFileSync(marketMetaFile(instanceId), JSON.stringify(all, null, 2)); } catch {} }
+}
+
+function contentDir(instanceId) {
+  const id = instanceId || store.get('selectedInstance');
+  if (!id) throw new Error('先选一个实例，内容要装到具体实例里');
+  // 关掉版本隔离时游戏读的是全局 gameDir，内容也必须落在这里，否则装了不生效
+  return store.get('versionIsolation') ? instanceDir(id) : gameDir();
+}
+
+function offlineUuid(name) {
+  const h = crypto.createHash('md5').update(`OfflinePlayer:${name}`, 'utf8').digest('hex');
+  return [h.slice(0, 4), h.slice(4, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16)].join('-');
+}
+
+function toDataUrl(file) {
+  if (!file || !fs.existsSync(file)) return null;
+  const buf = fs.readFileSync(file);
+  return `data:image/png;base64,${buf.toString('base64')}`;
+}
+
+function writeMedia(kind, srcPath) {
+  const dir = path.join(userRoot(), 'media', kind);
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${Date.now()}-${path.basename(srcPath)}`;
+  const dest = path.join(dir, name);
+  fs.copyFileSync(srcPath, dest);
+  return dest;
+}
+
+function readInstances() {
+  const dir = gameDir();
+  const out = [];
+  try {
+    for (const name of fs.readdirSync(path.join(dir, 'versions'))) {
+      const metaPath = path.join(dir, 'versions', name, 'ael.json');
+      if (fs.existsSync(metaPath)) {
+        try { out.push({ id: name, ...JSON.parse(fs.readFileSync(metaPath, 'utf8')) }); } catch {}
+      }
+    }
+  } catch {}
+  return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+function accounts() { return store.get('accounts', []); }
+
+/**
+ * 读取皮肤并规范化成原版客户端认的尺寸。
+ * 高清皮肤（128×128 等）原版会直接忽略，皮肤看起来就“没生效”；
+ * 这里缩到 64×64（64×32 的老皮肤保持原样）
+ */
+function skinPng(file) {
+  if (!file || !fs.existsSync(file)) return null;
+  try {
+    const img = nativeImage.createFromPath(file);
+    const sz = img.getSize();
+    if (sz.width && sz.width !== 64 && sz.width % 64 === 0) {
+      const h = sz.height === sz.width / 2 ? 32 : 64;
+      const out = img.resize({ width: 64, height: h, quality: 'best' }).toPNG();
+      if (out && out.length) return out;
+    }
+  } catch {}
+  try { return fs.readFileSync(file); } catch { return null; }
+}
+
+function pngDims(buf) {
+  try {
+    if (buf && buf.length > 24 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    }
+  } catch {}
+  return null;
+}
+
+function normalizeSkinFile(acc) {
+  if (!acc || !acc.skinPath || !fs.existsSync(acc.skinPath)) return null;
+  let raw;
+  try { raw = fs.readFileSync(acc.skinPath); } catch { return null; }
+  const d = pngDims(raw);
+  if (!d || d.w === 64) return raw; // 已经是标准尺寸，别重复编码
+
+  const shrunk = skinPng(acc.skinPath);
+  const sd = pngDims(shrunk);
+  if (!sd || sd.w !== 64) return raw; // 压缩失败就原样送，至少不比现在更差
+
+  try {
+    const dir = path.join(userRoot(), 'skins');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `skin-${String(acc.uuid || acc.id).slice(0, 12)}-${Date.now()}.png`);
+    fs.writeFileSync(file, shrunk);
+    const list = accounts();
+    const idx = list.findIndex((a) => a.id === acc.id);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], skinPath: file };
+      store.set('accounts', list);
+    }
+  } catch {}
+  return shrunk;
+}
+
+/* ---------------- IPC ---------------- */
+
+function registerIpc() {
+  // Java 探测要认得启动器自己的运行时目录（内置解压/自动安装都放这儿）
+  javaUtil.setRuntimeRoots(() => [path.join(userRoot(), 'java')]);
+  ipcMain.handle('app:bootstrap', async () => {
+    const wallpapers = fs.readdirSync(ASSETS + '/wallpapers')
+      .filter((f) => /\.(png|jpg|jpeg)$/i.test(f))
+      .sort()
+      .map((f, i) => ({ id: i + 1, url: `/assets/wallpapers/${f}` }));
+    return {
+      version: app.getVersion(),
+      license: 'AGPL-3.0-only',
+      config: { ...store.get(), msClientId: msClientRes().id, msClientIdSource: msClientRes().source },
+      wallpapers,
+      accounts: accounts(),
+      instances: readInstances(),
+      java: await javaUtil.detect(),
+      gameDir: gameDir(),
+      msClientId: msClientRes().id,
+      msClientIdSource: msClientRes().source,
+      terracotta: { ready: false, attribution: terracotta.ATTR },
+      versions: { release: [], snapshot: [], old: [] },
+    };
+  });
+
+  ipcMain.on('window:minimize', () => win && win.minimize());
+  ipcMain.on('window:close', () => win && win.close());
+
+  ipcMain.handle('config:set', (e, key, value) => { store.set(key, value); return store.get(key); });
+  ipcMain.handle('config:get', (e, key) => store.get(key));
+
+  ipcMain.handle('dialog:pickImage', async (e, kind) => {
+    const r = await dialog.showOpenDialog(win, {
+      title: kind === 'skin' ? '选择皮肤图片' : kind === 'cape' ? '选择披风图片' : '选择壁纸',
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg'] }],
+      properties: ['openFile'],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const src = r.filePaths[0];
+    if (kind === 'wallpaper') {
+      const saved = writeMedia('wallpapers', src);
+      const rel = path.relative(path.join(userRoot(), 'media'), saved).split(path.sep).join('/');
+      return { path: saved, rel };
+    }
+    const saved = writeMedia(kind, src);
+    return { path: saved, dataUrl: toDataUrl(saved) };
+  });
+
+  // 也接受渲染层拿到的 web 路径（/assets/...、/media/...），换成真实文件路径再读
+  ipcMain.handle('media:dataUrl', (e, p) => {
+    let file = String(p || '');
+    if (file.startsWith('/assets/')) file = path.join(ASSETS, file.slice(7));
+    else if (file.startsWith('/media/')) file = path.join(userRoot(), 'media', file.slice(6));
+    return toDataUrl(file);
+  });
+
+  // 账号
+  ipcMain.handle('accounts:addOffline', (e, name) => {
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('请输入昵称');
+    if (clean.length > 16) throw new Error('昵称不能超过 16 个字符');
+    const list = accounts();
+    if (list.some((a) => a.name.toLowerCase() === clean.toLowerCase())) throw new Error('该昵称已存在');
+    const acc = {
+      id: crypto.randomUUID(),
+      type: 'offline',
+      name: clean,
+      uuid: offlineUuid(clean),
+      skinPath: path.join(ASSETS, 'skins', 'steve.png'),
+      variant: 'classic',
+      capePath: '',
+      createdAt: Date.now(),
+    };
+    list.push(acc);
+    store.set('accounts', list);
+    if (!store.get('selectedAccount')) store.set('selectedAccount', acc.id);
+    return acc;
+  });
+
+  ipcMain.handle('accounts:remove', (e, id) => {
+    const list = accounts().filter((a) => a.id !== id);
+    store.set('accounts', list);
+    if (store.get('selectedAccount') === id) store.set('selectedAccount', list[0] ? list[0].id : '');
+    return list;
+  });
+
+  ipcMain.handle('accounts:select', (e, id) => { store.set('selectedAccount', id); return id; });
+
+  // 把上传/缩放后的皮肤存成启动器自己的文件（原版只认 64×64，前端会先缩再存）
+  ipcMain.handle('skin:save', (e, dataUrl) => {
+    const b64 = String(dataUrl || '').split(',')[1] || '';
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length) throw new Error('皮肤数据为空');
+    const dir = path.join(userRoot(), 'skins');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `skin-${Date.now()}.png`);
+    // 统一压到原版认的尺寸（64×64 / 64×32），高清图原版会直接当没有皮肤
+    let out = buf;
+    try {
+      const img = nativeImage.createFromBuffer(buf);
+      const sz = img.getSize();
+      if (sz.width && sz.width % 64 === 0 && sz.width !== 64) {
+        const h = sz.height === sz.width / 2 ? 32 : 64;
+        const png = img.resize({ width: 64, height: h, quality: 'best' }).toPNG();
+        if (png && png.length) out = png;
+      }
+    } catch {}
+    fs.writeFileSync(file, out);
+    return { path: file };
+  });
+
+  ipcMain.handle('accounts:update', (e, id, patch) => {
+    const list = accounts().map((a) => (a.id === id ? { ...a, ...patch } : a));
+    store.set('accounts', list);
+    return list.find((a) => a.id === id);
+  });
+
+  // 版本列表 / 安装
+  ipcMain.handle('versions:list', async (e, force) => versions.list({ force }));
+
+  ipcMain.handle('install:vanilla', async (e, payload) => {
+    const { versionId, officialUrl, name } = payload;
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: versionId, p, text }); } catch {} };
+    const log = (t) => { try { win.webContents.send('task:log', { id: versionId, text: t }); } catch {} };
+    await installer.install({ id: versionId, officialUrl, dir: gameDir(), onProgress: report, onLog: log });
+
+    const meta = {
+      name: name || versionId,
+      version: versionId,
+      loader: 'vanilla',
+      loaderVersion: '',
+      createdAt: Date.now(),
+    };
+    fs.writeFileSync(path.join(gameDir(), 'versions', versionId, 'ael.json'), JSON.stringify(meta, null, 2));
+    const list = readInstances();
+    store.set('instances', list.map((i) => i.id));
+    if (!store.get('selectedInstance')) store.set('selectedInstance', versionId);
+    return { id: versionId, ...meta };
+  });
+
+
+  // 内容市场：模组 / 资源包 / 光影（Modrinth）
+  // 聚合搜索：Modrinth 永远可用；CurseForge 需要用户在设置里填 API Key
+  ipcMain.handle('content:search', async (e, payload = {}) => {
+    const source = payload.source || 'all';
+    const cfg = store.get();
+    const base = { query: payload.query || '', kind: payload.kind || 'mod', gameVersion: payload.gameVersion || '', loader: payload.loader || '', limit: payload.limit || 24, offset: payload.offset || 0 };
+    const cfBase = { ...base, index: payload.offset || 0 };
+    if (source === 'curseforge') return curseforge.search(cfg, cfBase);
+    if (source === 'modrinth') return modrinth.search(base);
+    const [mr, cf] = await Promise.all([
+      modrinth.search(base).catch(() => ({ total: 0, hits: [] })),
+      curseforge.search(cfg, cfBase).catch(() => ({ total: 0, hits: [] })),
+    ]);
+    const hits = [...mr.hits, ...cf.hits].sort((a, b) => (b.downloads || 0) - (a.downloads || 0));
+    return { total: mr.total + cf.total, hits, cfOff: !cf.hits.length };
+  });
+
+  ipcMain.handle('content:versions', async (e, payload = {}) => {
+    if (payload.source === 'curseforge') {
+      return curseforge.files(store.get(), {
+        modId: payload.projectId,
+        kind: payload.kind || 'mod',
+        gameVersion: payload.gameVersion || '',
+        loader: payload.loader || '',
+      });
+    }
+    return modrinth.versions(payload.projectId, payload);
+  });
+
+  // CurseForge 版本的前置（只有 id，补名字）
+  ipcMain.handle('content:cfDeps', async (e, { version }) => {
+    const cfg = store.get();
+    const ids = (version.dependencies || []).map((d) => d.projectId);
+    const info = await curseforge.depInfo(cfg, ids);
+    return info.map((d) => ({ ...d, depth: 1, versionId: null }));
+  });
+
+  ipcMain.handle('content:installCF', async (e, { version, kind, instanceId }) => {
+    const folder = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpacks' }[kind] || 'mods';
+    const dest = path.join(contentDir(instanceId), folder, version.fileName);
+    await curseforge.download(version, dest, (p, text) => {
+      try { win.webContents.send('task:progress', { id: 'content', p, text }); } catch {}
+    });
+    return { fileName: version.fileName };
+  });
+
+  ipcMain.handle('content:installCFDep', async (e, { projectId, kind, instanceId }) => {
+    const cfg = store.get();
+    const inst = readInstances().find((i) => i.id === (instanceId || store.get('selectedInstance'))) || {};
+    const files = await curseforge.files(cfg, { modId: projectId, kind, gameVersion: inst.version || '', loader: inst.loader || '' });
+    const f = files[0];
+    if (!f) throw new Error('没找到可用文件');
+    const folder = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpacks' }[kind] || 'mods';
+    await curseforge.download(f, path.join(contentDir(instanceId), folder, f.fileName));
+    return { fileName: f.fileName };
+  });
+
+  ipcMain.handle('content:install', async (e, { kind, projectId, versionId, instanceId }) => {
+    const list = await modrinth.versions(projectId, { kind, gameVersion: '', loader: '' });
+    const v = list.find((x) => x.id === versionId);
+    if (!v) throw new Error('这个版本已经不可用了，换一个试试');
+    const res = await modrinth.install({
+      gameDir: contentDir(instanceId),
+      kind,
+      version: v,
+      onProgress: (p, text) => { try { win.webContents.send('task:progress', { id: 'content', p, text }); } catch {} },
+    });
+    return res;
+  });
+
+  ipcMain.handle('content:list', (e, { kind, instanceId }) => {
+    const dir = contentDir(instanceId);
+    const files = modrinth.list(dir, kind);
+    const market = readMarketMeta(instanceId);
+    const rows = files.map((f) => {
+      const onDisk = path.join(dir, modrinth.KIND_FOLDER[kind], f.fileName);
+      let meta = jarmeta.inspect(onDisk, kind);
+      const rec = market[f.fileName] || market[f.fileName.replace(/\.disabled$/, '')];
+      if (rec) {
+        meta = {
+          ...meta,
+          name: rec.name || meta.name,
+          icon: meta.icon || rec.icon || '',
+          description: meta.description || rec.description || '',
+          source: rec.source || '',
+          projectId: rec.projectId || '',
+        };
+      }
+      return { ...f, enabled: !f.fileName.endsWith('.disabled'), meta };
+    });
+
+    // 后台按文件 sha1 去 Modrinth 反查项目图标 / 正式名称（FCL 也是这么做的），查到再推给前端
+    if (kind !== 'saves') {
+      setTimeout(async () => {
+        const need = rows
+          .filter((r) => !(r.meta && r.meta.projectId))
+          .map((r) => ({ fileName: r.fileName.replace(/\.disabled$/, ''), path: path.join(dir, modrinth.KIND_FOLDER[kind], r.fileName.replace(/\.disabled$/, '')) }))
+          .filter((x) => fs.existsSync(x.path));
+        if (!need.length) return;
+        try {
+          const found = await remoteicon.lookupMany(need, { concurrency: 4, timeout: 12000 });
+          if (found.length && win && !win.isDestroyed()) {
+            win.webContents.send('content:icons', { instanceId, items: found });
+          }
+        } catch {}
+      }, 120);
+    }
+
+    return rows;
+  });
+
+  ipcMain.handle('content:remove', (e, { kind, fileName, instanceId }) => modrinth.remove(contentDir(instanceId), kind, fileName));
+
+  // 启用 / 禁用：改后缀，不动文件本身
+  ipcMain.handle('content:toggle', (e, { kind, fileName, instanceId }) => {
+    const folder = modrinth.KIND_FOLDER[kind];
+    if (!folder) throw new Error('未知内容类型');
+    const base = path.join(contentDir(instanceId), folder);
+    const from = path.join(base, path.basename(fileName));
+    if (!fs.existsSync(from)) throw new Error('文件不存在');
+    const disabled = from.endsWith('.disabled');
+    const to = disabled ? from.slice(0, -'.disabled'.length) : `${from}.disabled`;
+    fs.renameSync(from, to);
+    return { fileName: path.basename(to), enabled: disabled };
+  });
+
+  // 手动导入本地文件
+  ipcMain.handle('content:import', async (e, { kind, instanceId }) => {
+    const folder = modrinth.KIND_FOLDER[kind];
+    if (!folder) throw new Error('未知内容类型');
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择要导入的文件',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: kind === 'mod' ? '模组' : '压缩包', extensions: ['jar', 'zip'] }],
+    });
+    if (r.canceled) return [];
+    const dir = path.join(contentDir(instanceId), folder);
+    fs.mkdirSync(dir, { recursive: true });
+    const out = [];
+    for (const f of r.filePaths) {
+      const dest = path.join(dir, path.basename(f));
+      fs.copyFileSync(f, dest);
+      out.push(path.basename(dest));
+    }
+    return out;
+  });
+
+  // 递归依赖：先看树，再一键装
+  ipcMain.handle('content:dependencyTree', async (e, { versionId }) => modrinth.dependencyTree(versionId));
+
+  ipcMain.handle('content:installTree', async (e, { versionId, kind, instanceId }) => {
+    const inst = readInstances().find((i) => i.id === (instanceId || store.get('selectedInstance')));
+    const gv = (inst && inst.version) || '';
+    const ld = (inst && inst.loader) || '';
+    const tree = await modrinth.dependencyTree(versionId);
+    const dir = contentDir(instanceId);
+    let installed = 0;
+    for (const d of tree) {
+      try {
+        let v = null;
+        if (d.versionId) {
+          const all = await modrinth.versions(d.projectId, { kind, gameVersion: gv, loader: ld });
+          v = all.find((x) => x.id === d.versionId) || null;
+        }
+        if (!v) {
+          const all = await modrinth.versions(d.projectId, { kind, gameVersion: gv, loader: ld });
+          v = all[0] || null;
+        }
+        if (!v) continue;
+        await modrinth.install({ gameDir: dir, kind, version: v });
+        installed++;
+      } catch (err) {
+        try { win.webContents.send('task:log', { id: 'deps', text: `前置 ${d.title} 安装失败：${err.message}` }); } catch {}
+      }
+    }
+    return { installed, total: tree.length };
+  });
+
+  // 依赖：列出一个 Modrinth 版本的必需前置
+  ipcMain.handle('content:dependencies', async (e, { versionId }) => modrinth.dependencies(versionId));
+
+  // 一键补依赖：按当前实例的游戏版本 / 加载器挑一个合适版本装上
+  ipcMain.handle('content:installDependency', async (e, { projectId, kind, instanceId, gameVersion, loader }) => {
+    const inst = readInstances().find((i) => i.id === (instanceId || store.get('selectedInstance')));
+    const gv = gameVersion || (inst && inst.version) || '';
+    const ld = loader || (inst && inst.loader) || '';
+    const list = await modrinth.versions(projectId, { kind, gameVersion: gv, loader: ld });
+    const v = list[0];
+    if (!v) throw new Error('这个前置没有适配当前版本的发布');
+    const res = await modrinth.install({ gameDir: contentDir(instanceId), kind, version: v });
+    return { fileName: res.fileName, versionNumber: v.versionNumber };
+  });
+
+  /* ---------------- 微软正版登录 ---------------- */
+
+  let pendingMs = null;
+
+  ipcMain.handle('accounts:msStart', async () => {
+    const clientId = msClientRes().id;
+    if (!clientId) throw new Error('还没有配置微软 client_id。最好把它写进 package.json 的 ael.msClientId（打包后所有人免填），注册方法见「设置 → 账号与登录」');
+    const d = await auth.startDeviceLogin(clientId);
+    pendingMs = { clientId, deviceCode: d.deviceCode, startedAt: Date.now() };
+    return { userCode: d.userCode, verificationUri: d.verificationUri, expiresIn: d.expiresIn, interval: d.interval, message: d.message };
+  });
+
+  ipcMain.handle('accounts:msPoll', async () => {
+    if (!pendingMs) throw new Error('登录会话已失效，请重新开始');
+    if (Date.now() - pendingMs.startedAt > 16 * 60 * 1000) {
+      pendingMs = null;
+      throw new Error('设备码已过期，请重新开始登录');
+    }
+    let tokens;
+    try {
+      tokens = await auth.pollDeviceLogin(pendingMs.clientId, pendingMs.deviceCode);
+    } catch (e) {
+      if (e.code === 'authorization_pending') return { pending: true };
+      if (e.code === 'slow_down') return { pending: true, slow: true };
+      if (e.code === 'expired_token') { pendingMs = null; throw new Error('设备码已过期，请重新开始登录'); }
+      if (e.code === 'authorization_declined') { pendingMs = null; throw new Error('你取消了授权'); }
+      throw e;
+    }
+    const acc = await auth.finishLogin({ clientId: pendingMs.clientId, tokens });
+    if (acc.skinUrl) {
+      try {
+        const dest = path.join(userRoot(), 'media', 'skins', `ms-${acc.uuid}.png`);
+        await net.download([acc.skinUrl], dest, { timeout: 60000 });
+        acc.skinPath = dest;
+      } catch {}
+    }
+    pendingMs = null;
+
+    const list = accounts();
+    if (list.some((a) => a.uuid && a.uuid === acc.uuid)) {
+      // 同一账号重复登录，覆盖旧凭据
+      const idx = list.findIndex((a) => a.uuid === acc.uuid);
+      list[idx] = { ...list[idx], ...acc, id: list[idx].id };
+      store.set('accounts', list);
+      return { account: list[idx], updated: true };
+    }
+    list.push(acc);
+    store.set('accounts', list);
+    if (!store.get('selectedAccount')) store.set('selectedAccount', acc.id);
+    return { account: acc };
+  });
+
+  ipcMain.handle('accounts:msRefresh', async (e, id) => {
+    const list = accounts();
+    const acc = list.find((a) => a.id === id);
+    if (!acc || acc.type !== 'microsoft') throw new Error('不是微软账号');
+    const fresh = await auth.ensureFresh(acc);
+    if (fresh.skinUrl) {
+      try {
+        const dest = path.join(userRoot(), 'media', 'skins', `ms-${fresh.uuid}.png`);
+        await net.download([fresh.skinUrl], dest, { timeout: 60000 });
+        fresh.skinPath = dest;
+      } catch {}
+    }
+    store.set('accounts', list.map((a) => (a.id === id ? fresh : a)));
+    return fresh;
+  });
+
+  ipcMain.handle('accounts:uploadSkin', async (e, id, variant) => {
+    const acc = accounts().find((a) => a.id === id);
+    if (!acc || acc.type !== 'microsoft') throw new Error('只有微软正版账号能上传皮肤');
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择皮肤图片',
+      filters: [{ name: 'PNG', extensions: ['png'] }],
+      properties: ['openFile'],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const fresh = await auth.ensureFresh(acc);
+    await auth.uploadSkin(fresh, r.filePaths[0], variant || acc.variant || 'classic');
+    const saved = writeMedia('skins', r.filePaths[0]);
+    const list = accounts().map((a) => (a.id === id ? { ...a, skinPath: saved } : a));
+    store.set('accounts', list);
+    return { path: saved, dataUrl: toDataUrl(saved) };
+  });
+
+  /* ---------------- 模组加载器 ---------------- */
+
+  ipcMain.handle('loaders:versions', async (e, { kind, gameVersion }) => loaders.listLoaderVersions(kind, gameVersion));
+
+  ipcMain.handle('loaders:install', async (e, payload) => {
+    const { kind, gameVersion, loaderVersion, name } = payload;
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'loader', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'loader', p, text }); } catch {} };
+    const res = await loaders.install({
+      kind, gameVersion, loaderVersion, dir: gameDir(), userRoot: userRoot(),
+      javaPath: store.get('javaPath'), onProgress: report, onLog: log,
+    });
+    const meta = {
+      name: name || res.id,
+      version: gameVersion,
+      loader: kind,
+      loaderVersion: res.loaderVersion || '',
+      createdAt: Date.now(),
+    };
+    fs.writeFileSync(path.join(gameDir(), 'versions', res.id, 'ael.json'), JSON.stringify(meta, null, 2));
+    store.set('instances', readInstances().map((i) => i.id));
+    return { id: res.id, ...meta };
+  });
+
+  /* ---------------- 整合包 ---------------- */
+
+  ipcMain.handle('modpack:pick', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择整合包',
+      filters: [{ name: '整合包', extensions: ['mrpack', 'zip'] }],
+      properties: ['openFile'],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return { path: r.filePaths[0], name: path.basename(r.filePaths[0]).replace(/\.(mrpack|zip)$/i, '') };
+  });
+
+  ipcMain.handle('modpack:install', async (e, { file, name }) => {
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'modpack', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'modpack', p, text }); } catch {} };
+    const res = await modpack.install({ file, dir: gameDir(), instanceDir: instanceDir(), name, javaPath: store.get('javaPath'), onProgress: report, onLog: log, dlProgress: () => {} });
+    if (res.instanceId) {
+      const meta = {
+        name: name || res.instanceId,
+        version: res.gameVersion,
+        loader: res.loader,
+        loaderVersion: res.loaderVersion || '',
+        modpack: true,
+        createdAt: Date.now(),
+      };
+      fs.writeFileSync(path.join(gameDir(), 'versions', res.instanceId, 'ael.json'), JSON.stringify(meta, null, 2));
+      store.set('instances', readInstances().map((i) => i.id));
+      store.set('selectedInstance', res.instanceId);
+      return { id: res.instanceId, ...meta };
+    }
+    return res;
+  });
+
+  ipcMain.handle('modpack:installFromModrinth', async (e, { projectId, versionId, gameVersion }) => {
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'modpack', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'modpack', p, text }); } catch {} };
+    const list = await modrinth.versions(projectId, { kind: 'modpack' });
+    const v = list.find((x) => x.id === versionId);
+    if (!v) throw new Error('这个整合包版本已经不可用了');
+    const tmp = path.join(userRoot(), 'cache', `${v.fileName || v.id}.mrpack`);
+    await net.download([v.file.url], tmp, {
+      sha1: v.file.hashes && v.file.hashes.sha1,
+      timeout: 600000,
+      onProgress: (p, _l, _t) => report(p * 0.15, '下载整合包'),
+    });
+    const res = await modpack.install({
+      file: tmp, dir: gameDir(), instanceDir: instanceDir(), name: v.name || v.versionNumber,
+      javaPath: store.get('javaPath'),
+      onProgress: (p, t) => report(0.15 + p * 0.85, t),
+      onLog: log,
+    });
+    if (res.instanceId) {
+      let icon = '';
+      try {
+        const proj = await modrinth.project(String(projectId));
+        const iconUrl = proj && proj.icon;
+        if (iconUrl) {
+          const dir = path.join(userRoot(), 'media', 'packs');
+          fs.mkdirSync(dir, { recursive: true });
+          const dest = path.join(dir, res.instanceId + (iconUrl.endsWith('.png') ? '.png' : '.webp'));
+          await net.download(iconUrl, dest, {});
+          icon = 'packs/' + path.basename(dest);
+        }
+      } catch {}
+      const meta = {
+        name: res.name || v.versionNumber,
+        version: res.gameVersion,
+        loader: res.loader,
+        loaderVersion: res.loaderVersion || '',
+        modpack: true,
+        icon,
+        projectId: String(projectId),
+        createdAt: Date.now(),
+      };
+      fs.writeFileSync(path.join(gameDir(), 'versions', res.instanceId, 'ael.json'), JSON.stringify(meta, null, 2));
+      store.set('instances', readInstances().map((i) => i.id));
+      store.set('selectedInstance', res.instanceId);
+      return { id: res.instanceId, ...meta };
+    }
+    return res;
+  });
+
+  /* ---------------- 陶瓦联机 ---------------- */
+
+  const linkRoot = () => path.join(userRoot(), 'terracotta');
+
+  ipcMain.handle('link:prepare', async () => {
+    const log = (t) => { try { win.webContents.send('link:log', { text: t }); } catch {} };
+    const port = await terracotta.start(linkRoot(), log);
+    return { port, meta: await terracotta.meta(port), state: await terracotta.state(port), attribution: terracotta.ATTR };
+  });
+
+  ipcMain.handle('link:state', async () => {
+    const port = await terracotta.start(linkRoot());
+    return terracotta.state(port);
+  });
+
+  ipcMain.handle('link:host', async (e, { player, room, nodes }) => {
+    const port = await terracotta.start(linkRoot());
+    await terracotta.hostRoom(port, { player, room, nodes });
+    return terracotta.state(port);
+  });
+
+  ipcMain.handle('link:join', async (e, { player, room }) => {
+    const port = await terracotta.start(linkRoot());
+    await terracotta.joinRoom(port, { player, room });
+    return terracotta.state(port);
+  });
+
+  ipcMain.handle('link:reset', async () => {
+    const port = await terracotta.start(linkRoot());
+    await terracotta.reset(port);
+    return terracotta.state(port);
+  });
+
+  ipcMain.handle('link:log', async () => {
+    const port = await terracotta.start(linkRoot());
+    return terracotta.log(port);
+  });
+
+  ipcMain.handle('link:stop', async () => { await terracotta.shutdown(); return true; });
+
+  ipcMain.handle('instances:list', () => readInstances());
+
+  ipcMain.handle('instance:saves', (e, id) => {
+    const dir = path.join(contentDir(id), 'saves');
+    try {
+      return fs.readdirSync(dir).filter((f) => fs.statSync(path.join(dir, f)).isDirectory())
+        .map((f) => ({ name: f, mtime: fs.statSync(path.join(dir, f)).mtimeMs }));
+    } catch { return []; }
+  });
+
+  ipcMain.handle('instance:deleteSave', (e, { id, name }) => {
+    const p = path.join(contentDir(id), 'saves', path.basename(name));
+    fs.rmSync(p, { recursive: true, force: true });
+    return true;
+  });
+
+  ipcMain.handle('instance:setAccount', (e, { id, accountId }) => {
+    const p = path.join(gameDir(), 'versions', id, 'ael.json');
+    if (!fs.existsSync(p)) throw new Error('实例不存在');
+    const meta = JSON.parse(fs.readFileSync(p, 'utf8'));
+    fs.writeFileSync(p, JSON.stringify({ ...meta, accountId: accountId || '' }, null, 2));
+    return { id, ...meta, accountId: accountId || '' };
+  });
+
+  ipcMain.handle('instance:openFolder', (e, id) => {
+    const dir = contentDir(id);
+    fs.mkdirSync(dir, { recursive: true });
+    shell.openPath(dir);
+    return dir;
+  });
+
+  ipcMain.handle('instances:rename', (e, id, name) => {
+    const p = path.join(gameDir(), 'versions', id, 'ael.json');
+    if (!fs.existsSync(p)) throw new Error('实例不存在');
+    const meta = JSON.parse(fs.readFileSync(p, 'utf8'));
+    fs.writeFileSync(p, JSON.stringify({ ...meta, name }, null, 2));
+    return { id, ...meta, name };
+  });
+
+  ipcMain.handle('instances:delete', (e, id) => {
+    const dir = path.join(gameDir(), 'versions', id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    return readInstances();
+  });
+
+  // Java
+  ipcMain.handle('data:info', () => ({
+    current: userRoot(),
+    legacy: legacyRoot(),
+    install: appBaseDir(),
+    default: path.join(appBaseDir(), 'AnvilExplorerData'),
+    portable: !!process.env.PORTABLE_EXECUTABLE_DIR,
+  }));
+
+  // 一键迁移：把现有 minecraft / cache / java / media / plugins 全部搬到新目录
+  ipcMain.handle('data:migrate', async (e, target) => {
+    const from = userRoot();
+    const to = target || defaultRoot();
+    if (path.resolve(from) === path.resolve(to)) return { target: to, moved: 0, samePath: true };
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'migrate', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'migrate', p, text }); } catch {} };
+    fs.mkdirSync(to, { recursive: true });
+    const items = ['minecraft', 'cache', 'java', 'media', 'plugins', 'skins'];
+    let done = 0;
+    for (const name of items) {
+      const src = path.join(from, name);
+      if (!fs.existsSync(src)) continue;
+      const dst = path.join(to, name);
+      log(`正在迁移 ${name} …`);
+      try {
+        fs.cpSync(src, dst, { recursive: true, force: false, errorOnExist: false, dereference: true });
+      } catch (err) {
+        throw new Error(`迁移 ${name} 失败：${err.message}（目标目录可能没权限，可换个目录再试）`);
+      }
+      done++;
+      report(done / items.length, `已迁移 ${name}`);
+    }
+    if (done === 0) throw new Error('当前目录没有可迁移的数据');
+    store.set('dataRoot', to);
+    return { target: to, moved: done, size: dirSize(to) };
+  });
+
+  ipcMain.handle('link:importKernel', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择 terracotta 内核包',
+      filters: [{ name: '内核包', extensions: ['exe', 'tar.gz', 'tgz', 'gz'] }, { name: '全部文件', extensions: ['*'] }],
+      properties: ['openFile'],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const dest = terracotta.importKernel(userRoot(), r.filePaths[0]);
+    return { path: dest };
+  });
+
+  ipcMain.handle('dialog:pickDir', async () => {
+    const r = await dialog.showOpenDialog(win, { title: '选择数据目录', properties: ['openDirectory', 'createDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+
+  // 查某个实例/游戏版本需要的 Java 大版本，本机有没有
+  ipcMain.handle('java:check', async (e, payload = {}) => {
+    let major = null;
+    if (payload.instanceId) {
+      const jp = path.join(gameDir(), 'versions', payload.instanceId, `${payload.instanceId}.json`);
+      try {
+        const json = JSON.parse(fs.readFileSync(jp, 'utf8'));
+        major = (json.javaVersion && json.javaVersion.majorVersion) || null;
+      } catch {}
+    }
+    if (!major) major = javaauto.majorFor(payload.gameVersion || (payload.instanceId || '').replace(/^.*?(\d+\.\d+(?:\.\d+)?).*$/, '$1') || '1.20');
+
+    // 用户已经指定过 Java（全局或这个实例）就直接认它，别再弹“没有 Java”
+    const inst = payload.instanceId ? (readInstances().find((i) => i.id === payload.instanceId) || {}) : {};
+    const configured = inst.javaPath || store.get('javaPath');
+    if (configured && fs.existsSync(configured)) {
+      const info = await javaUtil.probe(configured);
+      if (info && (Number(major) >= 17 ? Number(info.major) >= Number(major) : Number(info.major) === Number(major))) {
+        return { major, has: true, path: info.path, specified: true };
+      }
+    }
+
+    const list = await javaUtil.detect();
+    const fit = list.find((j) => Number(j.major) === Number(major))
+      || (Number(major) >= 17 ? list.find((j) => Number(j.major) > Number(major)) : null)
+      || null;
+    return { major, has: !!fit, path: fit ? fit.path : '' };
+  });
+
+  ipcMain.handle('java:detect', () => javaUtil.detect());
+
+  // 手动触发一次 Java 自动安装（启动/装加载器时也会自动走同一条链路）
+  ipcMain.handle('java:auto', async (e, major) => {
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'java', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'java', p, text }); } catch {} };
+    const list = await javaUtil.detect();
+    const want = Number(major) || 17;
+    const hit = list.find((j) => Number(j.major) === want);
+    if (hit) return { path: hit.path, java: list, installed: true, text: `已经有 Java ${want}` };
+    const bin = await javaauto.ensure({ userRoot: userRoot(), major: want, detected: list, onProgress: report, onLog: log });
+    return { path: bin, java: await javaUtil.detect(), installed: true, text: `Java ${want} 已安装` };
+  });
+  // 选择面板用的完整清单：内置 / 已解压 / 系统 / 手动导入
+  ipcMain.handle('java:list', async () => {
+    const data = await javart.listAll({ userRoot: userRoot(), imported: store.get('importedJava', []) });
+    return { ...data, selected: store.get('javaPath') || '' };
+  });
+
+  // 装某个大版本：已经解压过就直接返回，没装就解内置包 / 下载
+  ipcMain.handle('java:install', async (e, major) => {
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'java', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'java', p, text }); } catch {} };
+    const want = Number(major) || 17;
+    const list = await javaUtil.detect();
+    const ready = javart.launcherInstalled(userRoot()).find((i) => i.major === want)
+      || list.find((j) => Number(j.major) === want);
+    if (ready) return { path: ready.path, major: want, installed: true, text: `Java ${want} 已就绪` };
+    const bin = await javaauto.ensure({ userRoot: userRoot(), major: want, detected: list, onProgress: report, onLog: log });
+    return { path: bin, major: want, installed: true, java: await javaUtil.detect(), text: `Java ${want} 已安装` };
+  });
+
+  // 直接导入一个本机 java.exe
+  ipcMain.handle('java:import', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择 java 可执行文件',
+      properties: ['openFile'],
+      filters: process.platform === 'win32' ? [{ name: 'java', extensions: ['exe'] }] : [],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const info = await javaUtil.probe(r.filePaths[0]);
+    if (!info) throw new Error('这个文件不是有效的 Java（执行 -version 没读到版本号）');
+    const list = store.get('importedJava', []).filter((j) => j.path !== info.path);
+    list.unshift({ path: info.path, major: info.major, version: info.version, vendor: info.vendor, name: path.basename(info.path) });
+    store.set('importedJava', list.slice(0, 20));
+    return info;
+  });
+
+  // 把 client_id 固化成打包配置：填一次，之后打出来的 EXE 谁都不用再填
+  ipcMain.handle('ms:writePackage', (e, id) => {
+    const v = clientid.normalize(id);
+    if (!v) throw new Error('先填一个 client_id');
+    const p = clientid.writeToPackage(v);
+    return { path: p, id: v, restart: true };
+  });
+
+  ipcMain.handle('app:openUrl', (e, url) => {
+    const u = String(url || '');
+    if (!/^https?:\/\//i.test(u)) return false;
+    shell.openExternal(u);
+    return true;
+  });
+
+  // 手动重建皮肤资源包：不用启动游戏，立刻写、立刻回报路径与字节数
+  ipcMain.handle('skin:pack', () => {
+    const acc = accounts().find((a) => a.id === store.get('selectedAccount'));
+    const inst = store.get('selectedInstance');
+    const png = acc && acc.skin ? fs.readFileSync(acc.skin) : null;
+    if (!png) throw new Error('当前账号还没有皮肤文件，先换一张皮肤');
+    const roots = inst
+      ? (store.get('versionIsolation') ? [instanceDir(inst), gameDir()] : [gameDir(), instanceDir(inst)])
+      : [gameDir()];
+    const out = [];
+    for (const root of roots) {
+      if (out.some((x) => x.dir === root)) continue;
+      try {
+        const r = skinpack.ensure(root, png);
+        out.push({ dir: root, ok: true, path: r.path, size: r.size, entries: r.entries, options: r.options, optionsCreated: r.optionsCreated });
+      } catch (e) {
+        out.push({ dir: root, ok: false, error: e.message });
+      }
+    }
+    return out;
+  });
+
+  // 皮肤诊断：把两条链路的日志尾部摊给用户看，不用再去翻文件夹
+  ipcMain.handle('skin:diag', async () => {
+    const readTail = (file, n = 120) => {
+      try {
+        if (!fs.existsSync(file)) return null;
+        const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+        return { path: file, size: fs.statSync(file).size, lines: lines.slice(-n).filter(Boolean) };
+      } catch (e) { return { path: file, error: e.message, lines: [] }; }
+    };
+    const skinFile = path.join(userRoot(), 'logs', 'skin-latest.log');
+    const acc = accounts().find((a) => a.id === store.get('selectedAccount'));
+    const inst = store.get('selectedInstance');
+    const gd = store.get('versionIsolation') ? instanceDir(inst) : gameDir();
+    // 资源包兜底有没有真的落地：两个候选目录都查（包在不在、options.txt 里启用没启用）
+    const packs = [];
+    for (const root of [instanceDir(inst), gameDir()]) {
+      if (packs.some((x) => x.dir === root)) continue;
+      const optPath = path.join(root, 'options.txt');
+      const packFile = path.join(root, 'resourcepacks', 'AEL-Skin.zip');
+      let line = null;
+      try {
+        if (fs.existsSync(optPath)) {
+          line = fs.readFileSync(optPath, 'utf8').split(/\r?\n/).find((l) => l.startsWith('resourcePacks:')) || '（有 options.txt，但没有 resourcePacks 行）';
+        } else line = '（没有 options.txt）';
+      } catch (e) { line = '读取失败：' + e.message; }
+      const exists = fs.existsSync(packFile);
+      let size = 0;
+      try { if (exists) size = fs.statSync(packFile).size; } catch {}
+      const enabled = typeof line === 'string' && line.includes('AEL-Skin.zip');
+      packs.push({ dir: root, path: packFile, exists, size, enabled, options: line, optionsPath: optPath });
+    }
+    const candidates = [
+      path.join(gd, 'authlib-injector.log'),
+      path.join(gameDir(), 'authlib-injector.log'),
+      path.join(instanceDir(inst), 'authlib-injector.log'),
+    ];
+    let authlib = null;
+    for (const c of candidates) {
+      if (fs.existsSync(c)) { authlib = readTail(c, 200); break; }
+    }
+    // 启动日志里有 JVM 的 stderr，authlib-injector 的 "Authentication server"、
+    // 类没 patch 上之类的输出都在里面，比单独那个 log 文件更可靠
+    const launchLog = readTail(path.join(userRoot(), 'logs', 'launch-latest.log'), 600);
+    const pick = /\b(authlib|agent|javaagent|Authentication server|Exception|ERROR|WARN|FATAL|patch|ClassNotFound)\b/i;
+    const launchHits = (launchLog && launchLog.lines ? launchLog.lines : []).filter((l) => pick.test(l)).slice(-40);
+    return {
+      skin: readTail(skinFile, 120),
+      authlib,
+      account: acc ? { name: acc.name, uuid: String(acc.uuid).replace(/-/g, ''), skinPath: acc.skinPath || null, hasSkin: !!(acc.skinPath && fs.existsSync(acc.skinPath)), variant: acc.variant || 'classic' } : null,
+      plugins: path.join(userRoot(), 'plugins', 'authlib-injector.jar'),
+      pluginsExists: fs.existsSync(path.join(userRoot(), 'plugins', 'authlib-injector.jar')),
+      gameDir: gd,
+      packs,
+      launch: { path: launchLog ? launchLog.path : null, lines: launchHits },
+    };
+  });
+
+  // 手动还原被临时改掉的输入法热键（比如启动器被强杀，守护进程没来得及写完）
+  ipcMain.handle('ime:restore', async () => {
+    if (process.platform !== 'win32') return false;
+    return inputFix.restore({ dir: path.join(userRoot(), 'cache') });
+  });
+
+  // 立即关闭 Ctrl+空格 中英切换（不启动游戏，改完就走）
+  ipcMain.handle('ime:state', () => {
+    const backup = path.join(userRoot(), 'cache', 'ime-hotkey-backup.json');
+    return { applied: fs.existsSync(backup), backupPath: backup };
+  });
+
+  ipcMain.handle('ime:apply', async () => {
+    if (process.platform !== 'win32') return false;
+    return inputFix.apply({ dir: path.join(userRoot(), 'cache') });
+  });
+
+  // 切换全局默认 Java；path 传空 = 自动选择
+  ipcMain.handle('java:select', (e, target) => {
+    const p = target || '';
+    if (p && !fs.existsSync(p)) throw new Error('这个 Java 路径已经不存在了');
+    store.set('javaPath', p);
+    return { javaPath: p };
+  });
+
+  // 只给某个实例换 Java（在实例的 ael.json 里存，优先级高于全局）
+  ipcMain.handle('instance:setJava', (e, { id, path: javaPath }) => {
+    const p = path.join(gameDir(), 'versions', id, 'ael.json');
+    if (!fs.existsSync(p)) throw new Error('实例不存在');
+    const meta = JSON.parse(fs.readFileSync(p, 'utf8'));
+    fs.writeFileSync(p, JSON.stringify({ ...meta, javaPath: javaPath || '' }, null, 2));
+    return { id, ...meta, javaPath: javaPath || '' };
+  });
+
+  ipcMain.handle('java:pick', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择 java 可执行文件',
+      properties: ['openFile'],
+      filters: process.platform === 'win32' ? [{ name: 'java', extensions: ['exe'] }] : [],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const info = await javaUtil.probe(r.filePaths[0]);
+    if (!info) throw new Error('这个文件不是有效的 Java');
+    return info;
+  });
+
+  // 启动
+  ipcMain.handle('launch:start', async (e, instanceId) => {
+    // 启动日志实时落盘：诊断面板要能直接看到 JVM 与注入器的输出（
+    // authlib-injector 会把 "Authentication server"、patch 失败等写到 stdout）
+    const launchLogFile = path.join(userRoot(), 'logs', 'launch-latest.log');
+    try { fs.mkdirSync(path.dirname(launchLogFile), { recursive: true }); fs.writeFileSync(launchLogFile, ''); } catch {}
+    let pendingLog = [];
+    let flushTimer = null;
+    const flushLog = () => {
+      flushTimer = null;
+      if (!pendingLog.length) return;
+      try { fs.appendFileSync(launchLogFile, pendingLog.join('\n') + '\n'); } catch {}
+      pendingLog = [];
+    };
+    const log = (t) => {
+      try { win.webContents.send('launch:log', { text: t }); } catch {}
+      pendingLog.push(`[${new Date().toISOString()}] ${t}`);
+      if (!flushTimer) flushTimer = setTimeout(flushLog, 400);
+    };
+    const id = instanceId || store.get('selectedInstance');
+    if (!id) throw new Error('请先选择一个实例');
+    const instMeta = readInstances().find((i) => i.id === id) || {};
+    const accId = instMeta.accountId || store.get('selectedAccount');
+    let acc = accounts().find((a) => a.id === accId);
+    if (!acc) throw new Error('请先添加或选择一个账号');
+    if (acc.type === 'microsoft') {
+      try {
+        acc = await auth.ensureFresh(acc);
+        store.set('accounts', accounts().map((a) => (a.id === acc.id ? acc : a)));
+      } catch (err) {
+        throw new Error('微软登录已失效，请重新登录：' + err.message);
+      }
+    }
+
+    let ygg = null;
+    let keepYgg = false;
+    let jvmFromSkin = [];
+    // 有注入器时用 msa：authlib-injector 自己也会把 mojang 改成 msa，
+    // 这里提前写成 msa 只是少一次参数改写；没有注入器时保持 mojang，避免客户端去请求微软接口
+    let useMsa = false;
+    if (acc.type === 'offline') {
+      const png = normalizeSkinFile(acc);
+      const dims = (() => {
+        try {
+          if (png && png.length > 24 && png[1] === 0x50 && png[2] === 0x4e && png[3] === 0x47) {
+            return `${png.readUInt32BE(16)}×${png.readUInt32BE(20)}`;
+          }
+        } catch {}
+        return '未知';
+      })();
+      const cape = acc.capePath && fs.existsSync(acc.capePath) ? fs.readFileSync(acc.capePath) : null;
+
+      // 皮肤链路单独记一份日志：谁请求了什么、纹理有没有被取走，一眼能看出来
+      const skinLogFile = path.join(userRoot(), 'logs', 'skin-latest.log');
+      try { fs.mkdirSync(path.dirname(skinLogFile), { recursive: true }); fs.writeFileSync(skinLogFile, ''); } catch {}
+      const skinLog = (t) => {
+        try { fs.appendFileSync(skinLogFile, `[${new Date().toISOString()}] ${t}\n`); } catch {}
+        log('[skin] ' + t);
+      };
+      try {
+        ygg = await skinCore.startYggdrasil({ uuid: acc.uuid, username: acc.name, skin: png, cape, variant: acc.variant, onLog: skinLog });
+        skinLog(`本地 Yggdrasil 已监听 ${ygg.url}，账号 ${acc.name} / ${String(acc.uuid).replace(/-/g, '')}`);
+        skinLog(`送去游戏的皮肤：${dims}${dims === '64×64' || dims === '64×32' ? '（原版可识别）' : '（原版只认 64×64，可能会被忽略）'}`);
+        // 兜底：把皮肤写成本地资源包，注入不生效时也能看到自己的皮肤。
+        // 两个候选目录都写：版本隔离开关、实例 id 与游戏实际 cwd 三者只要对不上，
+        // 包就会落在游戏读不到的目录里（上一版就是这么“写成功但没生效”的）
+        try {
+          const targets = [instanceDir(id), gameDir()];
+          for (const root of targets) {
+            try {
+              const r = skinpack.ensure(root, png);
+              skinLog(`本地皮肤资源包 → ${r.path}（${r.size} 字节 / ${r.entries} 项，options.txt ${r.optionsCreated ? '新建' : '已更新'}）`);
+            } catch (err) {
+              skinLog(`本地皮肤资源包写入失败（${root}）：${err.message}`);
+            }
+          }
+        } catch (err) {
+          skinLog('本地皮肤资源包处理失败：' + err.message);
+        }
+        // 40 秒后自检：一次 profile 请求都没有，说明注入器根本没拦住客户端
+        setTimeout(() => {
+          try {
+            const n = ygg.hits();
+            skinLog(n ? `游戏已请求 profile ${n} 次，皮肤信息已下发` : '40 秒内没有任何 profile 请求：注入器没拦住客户端（设置页 → 全局游戏设置 → 皮肤诊断 可以看注入器日志）');
+          } catch {}
+        }, 40000);
+        const jar = await skinCore.ensureAuthlibInjector(path.join(userRoot(), 'plugins'), log);
+        if (jar && fs.existsSync(jar)) {
+          // 注意：spawn 不经过 shell，引号会原样传给 JVM 导致“Error opening zip file”，这里不能加引号
+          // 参数就这两条：FCL 能用的最小组合里没有 prefetched，多塞一条反而可能让注入器
+          // 跳过 metadata 请求（早期版本还会因为解不开 base64 直接初始化失败）
+          jvmFromSkin = [
+            `-javaagent:${jar}=${ygg.url}`,
+            '-Dauthlibinjector.side=client',
+            '-Dauthlibinjector.debug=verbose',
+          ];
+          useMsa = true;
+          skinLog(`注入参数：-javaagent:${jar}=${ygg.url}`);
+        } else {
+          log('没有可用的 authlib-injector，本次跳过离线皮肤注入，游戏照常启动');
+        }
+      } catch (err) {
+        log('离线皮肤注入失败：' + err.message);
+      }
+    }
+
+    try {
+      const meta = readInstances().find((i) => i.id === id) || {};
+      const res = await launcher.launch({
+        id,
+        dir: gameDir(),
+        gameDirectory: store.get('versionIsolation') ? instanceDir(id) : gameDir(),
+        javaPath: meta.javaPath || store.get('javaPath'),
+        maxMemory: store.get('maxMemory'),
+        account: {
+          name: acc.name,
+          uuid: acc.uuid.replace(/-/g, ''),
+          type: acc.type,
+          accessToken: acc.type === 'microsoft' ? acc.accessToken : '0',
+        },
+        jvmFromSkin,
+        userType: useMsa ? 'msa' : undefined,
+        userRoot: userRoot(),
+        onProgress: (p, text) => { try { win.webContents.send('launch:progress', { p, text }); } catch {} },
+        onLog: log,
+      });
+      // 本地 Yggdrasil 必须活到游戏进程结束：authlib-injector 是 JVM 起来之后
+      // 才去拉 metadata 的，spawn 完就关服务会直接 Connection refused
+      try {
+        res.process.once('close', () => { try { if (ygg) ygg.close(); } catch {} });
+      } catch {}
+
+      // 游戏进程非正常退出：把最后几十行日志甩给界面，别只默默消失
+      try {
+        res.process.once('exit', (code) => {
+          flushLog();
+          try {
+            fs.appendFileSync(launchLogFile, `\n=== 退出码 ${code} ===\n启动命令：${res.args.join(' ')}\n\n${res.tail()}\n`);
+          } catch {}
+          if (code !== 0) {
+            try { win.webContents.send('launch:crash', { code, tail: res.tail() }); } catch {}
+          }
+        });
+        res.process.once('error', (err) => {
+          try { win.webContents.send('launch:crash', { code: -1, tail: 'JVM 启动失败：' + err.message }); } catch {}
+        });
+      } catch {}
+      keepYgg = true;
+
+      // 启动器这边主动让出焦点，并把游戏窗口的输入法解绑：
+      // 不然中文输入法的 Ctrl+空格 会抢按键，游戏里表现为 WASD 偶尔失灵、疾跑跳不起来
+      try { if (store.get('imeFix') !== false) inputFix.attach(res.pid, log, { dir: path.join(userRoot(), 'cache') }); } catch {}
+      try { win.blur(); } catch {}
+
+      return { pid: res.pid };
+    } finally {
+      // 没成功交给子进程时才立刻收摊，避免端口泄漏
+      if (!keepYgg && ygg) { try { ygg.close(); } catch {} }
+    }
+  });
+}
+
+function msClientRes() { return clientid.resolve((k) => store.get(k)); }
+
+/* ---------------- 窗口 ---------------- */
+
+function createWindow(port) {
+  const bounds = store.get('window');
+  app.setAppUserModelId('cn.ael.launcher'); // Windows 任务栏/开始菜单用 exe 图标，而不是 Electron 默认
+
+  win = new BrowserWindow({
+    width: bounds.width || 1180,
+    height: bounds.height || 760,
+    minWidth: 980,
+    minHeight: 640,
+    frame: false,
+    thickFrame: true,
+    show: false,
+    backgroundColor: '#111418',
+    icon: path.join(ASSETS, 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  win.loadURL(`http://127.0.0.1:${port}/index.html`);
+  win.once('ready-to-show', () => win.show());
+
+  let saveTimer = null;
+  const remember = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (!win || win.isDestroyed()) return;
+      const b = win.getBounds();
+      store.set('window', { width: b.width, height: b.height });
+    }, 400);
+  };
+  win.on('resize', remember);
+  win.on('closed', () => { win = null; });
+
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+}
+
+app.whenReady().then(async () => {
+  store = new Store(path.join(userRoot(), 'config.json'), DEFAULTS);
+  fs.mkdirSync(path.join(userRoot(), 'media'), { recursive: true });
+  registerIpc();
+  const port = await startHttpServer();
+  createWindow(port);
+});
+
+app.on('window-all-closed', async () => {
+  if (httpServer) httpServer.close();
+  try { await terracotta.shutdown(); } catch {}
+  app.quit();
+});

@@ -1,0 +1,61 @@
+{
+  "name": "ael",
+  "productName": "Anvil Explorer Launcher",
+  "version": "0.1.0",
+  "description": "AEL — Anvil Explorer Launcher",
+  "main": "electron/main.js",
+  "author": "STARFIELD STUDIO",
+  "license": "AGPL-3.0-only",
+  "ael": {
+    "msClientId": ""
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --x64",
+    "dist:setup": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "cn.ael.launcher",
+    "productName": "Anvil Explorer Launcher",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "LICENSE",
+      "LICENSE.txt",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor",
+        "to": "vendor",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "AEL-${version}.exe"
+    },
+    "nsis": {
+      "license": "LICENSE.txt",
+      "oneClick": true
+    },
+    "icon": "assets/icon.ico"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.10",
+    "three": "^0.160.0"
+  }
+}

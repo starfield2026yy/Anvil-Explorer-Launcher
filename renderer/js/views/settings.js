@@ -1,0 +1,441 @@
+// 设置页
+import { state, setWallpaper, applyWallpaper } from '../app.js';
+import { capsule, icon, iconButton, panel, toast, modal, javaPicker } from '../ui.js';
+
+const W = window.ael;
+
+const TABS = [
+  { id: 'game', label: '全局游戏设置', icon: 'gear' },
+  { id: 'account', label: '账号与登录', icon: 'ms' },
+  { id: 'launcher', label: '启动器设置', icon: 'gear' },
+];
+
+let appVersion = '';
+
+export function renderSettings(data, ctx) {
+  appVersion = (data && data.version) || '';
+  const page = document.createElement('div');
+  page.className = 'page settings-page';
+  let tab = 'game';
+
+  const topBar = panel('caps-bar');
+  const body = document.createElement('div');
+  body.className = 'scroll';
+  body.style.cssText = 'display:flex;flex-direction:column;gap:10px;flex:1;padding-right:4px';
+
+  function buildTabs() {
+    topBar.innerHTML = '';
+    for (const t of TABS) {
+      topBar.appendChild(capsule({
+        label: t.label,
+        icon: t.icon,
+        cls: 'sm',
+        selected: tab === t.id,
+        onClick: () => { tab = t.id; buildTabs(); fill(); },
+      }));
+    }
+  }
+
+  let autoBusy = false;
+
+  function javaRow() {
+    const p = panel('set-row');
+    const cur = state.config.javaPath;
+    const auto = state.java[0];
+    const main = cur ? `已指定：${cur.split(/[\\/]/).pop()}`
+      : (auto ? `自动：Java ${auto.major}（${auto.version}）` : '自动：本机还没 Java，启动时会提示安装');
+
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">Java 运行时</div>
+        <div class="sr-sub">内置了 Java 8 / 17 / 21 / 25，也能导入本机的 Java；每个实例还可以单独换</div>
+        <div class="sr-sub" style="margin-top:8px;color:#111;font-weight:600">${main}</div>
+        ${cur ? `<div class="sr-sub" style="margin-top:3px">${cur}</div>` : ''}
+      </div>`;
+
+    p.append(capsule({ label: '切换 Java', icon: 'gear', cls: 'sm', onClick: () => openPicker() }));
+    return p;
+  }
+
+  async function openPicker() {
+    if (autoBusy) return;
+    autoBusy = true;
+    try {
+      // 面板内部就负责保存 javaPath，这里只回填页面状态
+      const res = await javaPicker({ mode: 'use', current: state.config.javaPath });
+      if (!res) return;
+      state.config.javaPath = res.path || '';
+      state.java = (await W.detectJava()) || state.java;
+      fill();
+      toast(res.path ? `已切换到 Java ${res.major || ''}` : '已切回自动选择');
+    } catch (e) {
+      toast(e.message || '切换失败');
+    } finally { autoBusy = false; }
+  }
+
+  function dataRow() {
+    const p = panel('set-row');
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">数据目录</div>
+        <div class="sr-sub">游戏版本、模组缓存、Java 运行时都放这里；默认在软件本体旁边，不再塞 C 盘</div>
+        <div class="sr-sub dir-line" style="margin-top:8px;color:#111;font-weight:600">读取中…</div>
+      </div>`;
+    const line = p.querySelector('.dir-line');
+    let info = null;
+    const show = (i) => { info = i; line.textContent = i.current; line.title = i.current; };
+    W.dataInfo().then(show).catch(() => { line.textContent = '读取失败'; });
+
+    const move = capsule({ label: '迁移', icon: 'download', cls: 'sm', title: '把现有数据搬到软件目录', onClick: async () => {
+      const target = (info && info.default) || '';
+      const ok = await modal({
+        title: '迁移数据目录',
+        text: `会把 minecraft（含存档/模组/资源包）、cache、java、media、plugins 全部复制到：\n${target || '软件目录'}\n\n复制期间不要关启动器；完成后重启才会生效，旧目录不会自动删除，确认没问题可以自己删。`,
+        buttons: [{ label: '取消', value: null, cls: 'sm' }, { label: '开始迁移', value: 'go', cls: 'sm selected' }],
+      });
+      if (ok !== 'go') return;
+      toast('正在迁移，视数据量可能要几分钟…');
+      try {
+        const res = await W.dataMigrate(target);
+        if (res.samePath) return toast('当前已经在软件目录里了');
+        toast(`迁移完成，共 ${res.moved} 项。重启启动器后生效`);
+        W.dataInfo().then(show);
+      } catch (e) { toast('迁移失败：' + (e.message || e)); }
+    } });
+
+    const pick = iconButton('gear', async () => {
+      try {
+        const dir = await W.pickDir();
+        if (!dir) return;
+        const ok = await modal({ title: '迁移到指定目录', text: `把现有数据复制到：\n${dir}\n\n重启后生效。`, buttons: [
+          { label: '取消', value: null, cls: 'sm' }, { label: '迁移过去', value: 'go', cls: 'sm selected' },
+        ] });
+        if (ok !== 'go') return;
+        toast('正在迁移…');
+        const res = await W.dataMigrate(dir);
+        toast(res.samePath ? '已经在这个目录了' : '迁移完成，重启启动器后生效');
+        W.dataInfo().then(show);
+      } catch (e) { toast('迁移失败：' + (e.message || e)); }
+    }, '选择目录', 'capsule sm icon-only');
+
+    p.append(move, pick);
+    return p;
+  }
+
+  function isolateRow() {
+    const p = panel('set-row');
+    const on = !!state.config.versionIsolation;
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">版本隔离</div>
+        <div class="sr-sub">将游戏文件存放在该版本的独立目录中</div>
+      </div>`;
+    const sw = document.createElement('div');
+    sw.className = 'switch' + (on ? ' on' : '');
+    sw.addEventListener('click', async () => {
+      const next = !state.config.versionIsolation;
+      state.config.versionIsolation = next;
+      await W.setConfig('versionIsolation', next);
+      sw.classList.toggle('on', next);
+    });
+    p.appendChild(sw);
+    return p;
+  }
+
+  function imeRow() {
+    const p = panel('set-row');
+    p.style.flexDirection = 'column';
+    p.style.alignItems = 'stretch';
+    const on = state.config.imeFix !== false;
+    p.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
+        <div class="sr-main">
+          <div class="sr-title">修复 Ctrl+空格 跳不起来</div>
+          <div class="sr-sub">启动时临时关掉输入法的「Ctrl+空格 切换中英文」，并解绑游戏窗口的输入法；游戏退出后自动还原（仅 Windows）</div>
+        </div>
+      </div>`;
+    const sw = document.createElement('div');
+    sw.className = 'switch' + (on ? ' on' : '');
+    sw.style.marginLeft = 'auto';
+    sw.addEventListener('click', async () => {
+      const next = !(state.config.imeFix !== false);
+      state.config.imeFix = next;
+      await W.setConfig('imeFix', next);
+      sw.classList.toggle('on', next);
+    });
+    p.firstElementChild.appendChild(sw);
+    const status = document.createElement('div');
+    status.className = 'sr-sub';
+    status.style.marginTop = '10px';
+    status.textContent = '当前状态：读取中…';
+    p.appendChild(status);
+
+    async function refresh() {
+      try {
+        const st = await W.imeState();
+        status.textContent = st.applied
+          ? '当前状态：已关闭（热键被临时改写，备份在 cache/ime-hotkey-backup.json，随时可恢复）'
+          : '当前状态：系统原样（游戏的 Ctrl+空格 由启动流程临时处理，退出后自动还原）';
+      } catch { status.textContent = '当前状态：读取失败'; }
+    }
+    refresh();
+
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:10px;margin-top:10px';
+    const onBtn = capsule({
+      label: '立即关闭切换', cls: 'sm', onClick: async () => {
+        if (await W.imeApply()) { toast('已关闭 Ctrl+空格 的中英切换，改完不用重启'); refresh(); }
+        else toast('当前系统不用处理');
+      },
+    });
+    const offBtn = capsule({
+      label: '恢复输入法热键', cls: 'sm', onClick: async () => {
+        if (await W.imeRestore()) { toast('已把 Ctrl+空格 的切换热键还原'); refresh(); }
+        else toast('没有可还原的备份，系统本来就是原样');
+      },
+    });
+    btns.append(onBtn, offBtn);
+    p.appendChild(btns);
+    return p;
+  }
+
+  // 皮肤诊断：把本地 Yggdrasil 与注入器的日志摊开，省得用户去翻目录
+  function diagRow() {
+    const p = panel('set-row');
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">皮肤诊断</div>
+        <div class="sr-sub">离线皮肤没生效时，这里能看到皮肤服务收到了什么请求、注入器有没有加载</div>
+      </div>`;
+    const go = capsule({
+      label: '查看诊断', cls: 'sm', onClick: async () => {
+        const d = await W.skinDiag();
+        const lines = [];
+        if (d.account) {
+          lines.push(`账号：${d.account.name}（${d.account.uuid}，模型 ${d.account.variant}）`);
+          lines.push(`皮肤文件：${d.account.skinPath || '未设置'}${d.account.hasSkin ? '' : '（文件不存在）'}`);
+        } else lines.push('账号：未选择');
+        lines.push(`注入器：${d.pluginsExists ? '已就位' : '缺失'}  ${d.plugins}`);
+        lines.push(`游戏目录：${d.gameDir || '未知'}`);
+        if (d.packs && d.packs.length) {
+          for (const pk of d.packs) {
+            lines.push(`皮肤资源包（${pk.dir}）：${pk.exists ? `已生成 ${pk.size} 字节` : '不存在'}`);
+            lines.push(`  启用状态：${pk.enabled ? 'options.txt 里已启用' : '未启用'}　options.txt：${pk.options || '没有 resourcePacks 行'}`);
+          }
+        }
+        lines.push('');
+        if (d.skin && d.skin.lines && d.skin.lines.length) {
+          lines.push(`—— 本次启动皮肤服务日志（${d.skin.path}）——`);
+          lines.push(...d.skin.lines.slice(-14));
+        } else lines.push('还没有皮肤服务日志：这个账号还没用本启动器启动过，或启动时跳过了皮肤注入。');
+        lines.push('');
+        if (d.authlib && d.authlib.lines && d.authlib.lines.length) {
+          lines.push(`—— authlib-injector 日志（${d.authlib.path}）——`);
+          lines.push(...d.authlib.lines.slice(-10));
+        } else lines.push('没有 authlib-injector.log：注入器可能根本没加载。');
+        lines.push('');
+        if (d.launch && d.launch.lines && d.launch.lines.length) {
+          lines.push('—— 启动日志里的注入器输出 ——');
+          lines.push(...d.launch.lines.slice(-22));
+        } else lines.push('启动日志里没有注入器相关行：javaagent 可能没被 JVM 读到。');
+        modal({ title: '皮肤诊断', text: lines.join('\n'), buttons: [{ label: '关闭', value: true, cls: 'sm selected' }] });
+      },
+    });
+    go.style.alignSelf = 'flex-start';
+    p.appendChild(go);
+    const rebuild = capsule({
+      label: '重建皮肤资源包', cls: 'sm', onClick: async () => {
+        try {
+          const rs = await W.skinPack();
+          const lines = rs.map((r) => r.ok
+            ? `✓ ${r.path}\n   ${r.size} 字节 / ${r.entries} 项，options.txt ${r.optionsCreated ? '新建' : '已更新'}`
+            : `✗ ${r.dir}\n   ${r.error}`);
+          modal({ title: '资源包已重建', text: lines.join('\n\n') + '\n\n重启游戏后生效：游戏退出时会重写 options.txt，所以每次启动前 AEL 都会重新写一遍。', buttons: [{ label: '好', value: true, cls: 'sm selected' }] });
+        } catch (e) { toast(e.message.replace(/^Error: /, '')); }
+      },
+    });
+    rebuild.style.marginLeft = '10px';
+    p.appendChild(rebuild);
+    return p;
+  }
+
+  function memoryRow() {
+    const p = panel('set-row');
+    p.style.flexDirection = 'column';
+    p.style.alignItems = 'stretch';
+    const mem = state.config.maxMemory || 4096;
+    p.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div class="sr-title">游戏内存</div>
+          <div class="sr-sub">分配给游戏的最大堆内存，过大反而会拖慢启动</div>
+        </div>
+        <div id="memVal" style="font-size:14px;font-weight:700">${mem} MB</div>
+      </div>
+      <input id="memRange" class="slider" type="range" min="1024" max="16384" step="256" value="${mem}" style="margin-top:16px" />`;
+    const range = p.querySelector('#memRange');
+    const val = p.querySelector('#memVal');
+    range.addEventListener('input', () => { val.textContent = `${range.value} MB`; });
+    range.addEventListener('change', async () => {
+      state.config.maxMemory = Number(range.value);
+      await W.setConfig('maxMemory', state.config.maxMemory);
+    });
+    return p;
+  }
+
+  function wallpaperBuiltin() {
+    const p = panel('set-row');
+    const cur = state.config.wallpaper?.type === 'custom'
+      ? '自定义壁纸'
+      : `内置壁纸 ${state.config.wallpaper?.id || 1}`;
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">内置壁纸</div>
+        <div class="sr-sub">选择启动器自带的内置壁纸</div>
+      </div>`;
+    const sel = capsule({
+      label: cur,
+      icon: 'chevron-down',
+      cls: 'sm',
+      onClick: async () => {
+        const buttons = state.wallpapers.map((w) => ({ label: `壁纸 ${w.id}`, value: w.id, cls: 'sm' }));
+        buttons.push({ label: '取消', value: null, cls: 'sm' });
+        const pick = await modal({ title: '内置壁纸', text: '选择一张内置壁纸。', buttons });
+        if (pick == null) return;
+        await setWallpaper({ type: 'builtin', id: pick, rel: '' });
+        fill();
+        toast('壁纸已切换');
+      },
+    });
+    p.appendChild(sel);
+    return p;
+  }
+
+  function wallpaperCustom() {
+    const p = panel('set-row');
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">自定义壁纸</div>
+        <div class="sr-sub">用于切换自定义壁纸</div>
+      </div>`;
+    const btn = capsule({
+      label: '选择图片',
+      cls: 'sm',
+      onClick: async () => {
+        const picked = await W.pickImage('wallpaper');
+        if (!picked) return;
+        const rel = picked.rel;
+        await setWallpaper({ type: 'custom', rel });
+        fill();
+        toast('已应用自定义壁纸');
+      },
+    });
+    p.appendChild(btn);
+    return p;
+  }
+
+
+  function msClientRow() {
+    const p = panel('set-row');
+    p.style.flexDirection = 'column';
+    p.style.alignItems = 'stretch';
+    const src = state.config.msClientIdSource;
+    const srcText = !(state.config.msClientId || '')
+      ? '还没配置，微软登录不可用'
+      : { manual: '来源：设置页手填', package: '来源：package.json（打包后所有用户免填）', env: '来源：环境变量 AEL_CLIENT_ID' }[src] || '已配置';
+    p.innerHTML = `
+      <div class="sr-title">微软 client_id</div>
+      <div class="sr-sub">微软登录必须带一个 Azure 应用 ID。填一次并「固化到打包配置」，你自己打出来的 EXE 就是开箱即用的，别人不用再填。</div>
+      <div class="sr-sub" style="margin-top:6px;opacity:.75" id="msSrc">${srcText}</div>
+      <div id="msClientRow" style="display:flex;gap:8px;margin-top:12px;align-items:center">
+        <input id="msClient" class="m-input" style="flex:1;min-width:0" placeholder="粘贴应用程序(客户端) ID，或整段说明文字都行" value="${(state.config.msClientId || '').replace(/"/g, '&quot;')}" />
+      </div>`;
+    const input = p.querySelector('#msClient');
+    const save = capsule({ label: '保存', cls: 'sm selected', onClick: async () => {
+      const v = input.value.trim();
+      state.config.msClientId = v;
+      await W.setConfig('msClientId', v);
+      state.config.msClientIdSource = v ? 'manual' : 'none';
+      const srcEl = p.querySelector('#msSrc');
+      if (srcEl) srcEl.textContent = v ? '来源：设置页手填' : '还没配置，微软登录不可用';
+      toast(v ? '已保存，可以去账号页登录了' : '已清空，微软登录不可用');
+    } });
+    p.querySelector('#msClientRow').appendChild(save);
+    const bake = capsule({ label: '固化到打包配置', cls: 'sm', onClick: async () => {
+      const v = input.value.trim();
+      if (!v) return toast('先填一个 client_id');
+      try {
+        const r = await W.msWritePackage(v);
+        toast('已写进 package.json 的 ael.msClientId，重新打包后的 EXE 直接能登录');
+        state.config.msClientIdSource = 'manual';
+      } catch (e) { toast(e.message.replace(/^Error: /, '')); }
+    } });
+    p.querySelector('#msClientRow').appendChild(bake);
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:10px;margin-top:10px';
+    const open = capsule({ label: '打开 Azure 申请页', cls: 'sm', onClick: () => W.openUrl('https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade') });
+    const help = capsule({ label: '两步就能拿到', cls: 'sm', onClick: () => modal({
+      title: '30 秒拿到 client_id',
+      text: '1. 打开 Azure Portal（个人微软账号就能进）→「应用注册」→「新注册」\n2. 名称随便写，受支持的账户类型选「个人 Microsoft 账户」，直接点注册\n3. 进「身份验证」→「添加平台」→「移动和桌面应用程序」，勾上「启用公共客户端流」\n4. 回「概述」页复制「应用程序(客户端) ID」\n\n点「固化到打包配置」写进 package.json，之后你打出来的 EXE 谁都不用填。\n\n注意：不能用别人启动器注册的 ID，微软会吊销，那种「内置 ID」的包也容易被封。',
+      buttons: [{ label: '知道了', value: true, cls: 'sm selected' }],
+    }) });
+    btns.append(open, help);
+    p.appendChild(btns);
+
+    /* CurseForge API Key */
+    const cf = document.createElement('div');
+    cf.style.cssText = 'margin-top:22px;max-width:520px';
+    cf.innerHTML = `
+      <div class="sr-title">CurseForge API Key</div>
+      <div class="sr-sub">填了才能在下载页搜 CurseForge（不填就只用 Modrinth）。Key 只存在本地配置里。</div>
+      <div id="cfRow" style="display:flex;gap:8px;margin-top:12px;align-items:center">
+        <input id="cfKey" class="m-input" style="flex:1;min-width:0" placeholder="例如 $2a$10$xxxxxxxx" value="${(state.config.curseforgeKey || '').replace(/"/g, '&quot;')}" />
+      </div>`;
+    const cfInput = cf.querySelector('#cfKey');
+    const cfSave = capsule({ label: '保存', cls: 'sm selected', onClick: async () => {
+      const v = cfInput.value.trim();
+      state.config.curseforgeKey = v;
+      await W.setConfig('curseforgeKey', v);
+      toast(v ? '已保存，下载页可以搜 CurseForge 了' : '已清空');
+    } });
+    cf.querySelector('#cfRow').appendChild(cfSave);
+    const cfHelp = capsule({ label: '怎么申请', cls: 'sm', onClick: () => modal({
+      title: '申请 CurseForge API Key',
+      text: '1. 打开 console.curseforge.com 用 CurseForge 账号登录\n2. 进「API Keys」，填应用名称、选「Minecraft」\n3. 提交后立刻生成一串 Key，复制粘到上面\n\n免费，个人用额度足够。没有 Key 就搜不了 CurseForge。',
+      buttons: [{ label: '知道了', value: true, cls: 'sm selected' }],
+    }) });
+    cfHelp.style.cssText = 'align-self:flex-start;margin-top:10px';
+    cf.appendChild(cfHelp);
+    const acc = p.closest('.card') || p;
+    acc.appendChild(cf);
+    return p;
+  }
+
+  function aboutRow() {
+    const p = panel('set-row');
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">关于</div>
+        <div class="sr-sub">Anvil Explorer Launcher${appVersion ? ' ' + appVersion : ''} · GNU AGPL v3.0</div>
+        <div class="sr-sub" style="margin-top:6px">本项目以 AGPL-3.0 发布，许可证全文随程序附带（LICENSE 文件），源码随程序提供。AGPL 第 13 条：把它作为网络服务提供时，服务使用者有权获取对应源码。</div>
+        <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
+      </div>`;
+    return p;
+  }
+
+  function fill() {
+    body.innerHTML = '';
+    if (tab === 'game') {
+      body.append(javaRow(), dataRow(), isolateRow(), memoryRow(), imeRow(), diagRow());
+    } else if (tab === 'account') {
+      body.append(msClientRow());
+    } else {
+      body.append(wallpaperBuiltin(), wallpaperCustom(), aboutRow());
+    }
+  }
+
+  buildTabs();
+  fill();
+  page.append(topBar, body);
+  return page;
+}

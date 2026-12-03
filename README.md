@@ -1,0 +1,475 @@
+# AEL — Anvil Explorer Launcher
+
+从 0 重写的 Minecraft 启动器。第一版骨架：壁纸 + 液态玻璃侧边栏 + 右侧浮起面板，开始页带实时 3D 皮肤预览，下载页可安装原版并启动。
+
+技术栈：Electron + 原生 ES Module + three.js。后端全部在 Node（主进程），前端不依赖打包器。
+
+---
+
+## 许可证
+
+Copyright (C) 2026 STARFIELD STUDIO
+
+AEL 以 **GNU Affero General Public License v3.0**（SPDX：`AGPL-3.0-only`）发布，完整文本见根目录 `LICENSE`（安装器用的是同内容的 `LICENSE.txt`）。
+
+选 AGPL 而不是 GPL 的原因：GPL-3.0 只约束「分发」——把代码原样跑成网络服务、只让人通过浏览器/接口使用而不交付程序副本，并不触发 GPL 的源码义务。AGPL 第 13 条（Remote Network Interaction）补上了这个缺口：如果修改后的程序通过网络与用户交互，就必须向这些用户提供 Corresponding Source。
+
+- 分发（安装包、便携版、源码包）必须随附本许可证与对应源码，修改后的版本也必须以同一许可证发布。
+- 以 AGPL 程序对外提供网络服务时，服务的使用者有权获取对应源码；服务端部署方需要保留获取源码的入口。
+- 第 13 条与 GPL-3.0 的兼容路径：AGPL 第 13 条允许把程序与 GPLv3 代码组合，组合后的整体仍按 AGPL 分发。
+- 第三方组件：
+  - three.js — MIT
+  - Terracotta — AGPL-3.0，按其例外条款以未修改的独立可执行文件随包分发
+  - Eclipse Temurin JRE — GPLv2 + Classpath Exception
+  - authlib-injector — AGPL-3.0（附 AUTHLIB-INJECTOR 例外，允许以 javaagent 方式加载未修改的二进制）
+- 「Minecraft」「我的世界」为 Mojang Studios 商标，本项目与其无隶属关系，也不包含任何官方游戏文件。
+
+---
+
+## 运行
+
+```bash
+npm install
+npm start
+```
+
+## 打包成 EXE
+
+```bash
+# 便携版（单文件，免安装）
+npm run dist
+
+# 安装版（NSIS 安装向导）
+npm run dist:setup
+```
+
+产物在 `dist/`，便携版即 `dist/AEL-0.1.0.exe`。需要在 Windows 上执行；首次会下载 Electron 与 builder 依赖。
+
+---
+
+## 目录结构
+
+```
+AEL/
+├─ electron/
+│  ├─ main.js            窗口（无边框、仅关闭/最小化、记住尺寸）、本地资源服务、IPC
+│  ├─ preload.js         受控 API（contextIsolation）
+│  └─ core/
+│     ├─ store.js        JSON 配置，原子写入
+│     ├─ net.js          多源回退下载（BMCLAPI 优先）、SHA1 校验、并发池
+│     ├─ versions.js     版本清单（927 个版本，含类型/愚人节识别）
+│     ├─ install.js      版本 JSON 合并、库/资源/natives 安装
+│     ├─ launch.js       JVM/game 参数拼装、classpath、启动进程
+│     ├─ java.js         Java 运行时探测（JAVA_HOME/常见目录/版本解析）
+│     └─ skin.js         本地 Yggdrasil 服务 + authlib-injector
+├─ renderer/
+│  ├─ index.html         外壳与图标集（图标全部重绘为线性 SVG）
+│  ├─ css/style.css      液态玻璃、胶囊、面板、卡片、弹窗、进度浮窗
+│  └─ js/
+│     ├─ app.js          状态、路由、壁纸、窗口控件
+│     ├─ ui.js           胶囊按钮、弹窗、二次确认、空/加载态、Toast
+│     ├─ skin.js         皮肤双层模型、六面 UV、拖拽旋转、空闲自转
+│     └─ views/          start / accounts / versions / download / link / settings
+└─ assets/               4 张内置壁纸、Steve/Alex 默认皮肤、图标
+```
+
+---
+
+## 已实现
+
+- 开启动画：纯黑底 → 图标 → 「Anvil Explorer Launcher」→ 标语「以铁砧之名，重铸你的 Minecraft 世界。」，约 2.1 秒后淡出进入主界面；初始化失败时开场动画让位给错误卡片
+- 无边框小窗，右上角只有「最小化到任务栏」和「关闭」；边缘仍可拖拽缩放，窗口尺寸自动记忆
+- 初始化失败不再白屏：会弹出「启动器初始化失败」卡片，带错误详情、重试与关闭
+- 壁纸层 + 全局暗化遮罩；内置 4 张壁纸，支持上传自定义壁纸
+- 左侧固定侧边栏（白色半透明），胶囊按钮四态：默认 / 悬停放大 / 按下转深色 / 选中深黑玻璃白字
+- 页面切换时侧边栏与壁纸保持不变
+- 开始页：人物整体独立立在壁纸正中（与右侧面板互不相干，可拖拽旋转、松手回弹、空闲慢转）；右侧窄面板内是放大的头部特写、昵称、账户类型、当前实例（真实方块图标 + 版本/加载器）与启动胶囊
+- 账号页：离线账户创建、账号卡片列表（选择圈 / 头像 / 名称 / 类型 / 皮肤·披风·重载·复制·删除）、右侧 3D 预览、皮肤与披风上传、模型切换
+- 版本页：5 个筛选胶囊（全部 / 其他 / Forge / NeoForge / Fabric，超出可横向滑动）、实例卡片、选择与删除（二次确认）
+- 下载页：分类胶囊、正式版/测试版/远古版/愚人节筛选、版本搜索、927 个版本列表、详情页（名称输入 + 加载器卡片 + 下载）、下载进度浮窗（隐藏/取消）
+- 原版安装：版本 JSON 合并 → 客户端 jar → 88 个库 → natives 解压 → 资源对象，全程 BMCLAPI 优先、SHA1 校验
+- 启动：自动挑选符合版本要求的 Java、拼 classpath 与参数、离线账号接本地 Yggdrasil
+- 设置页：Java 选择、版本隔离开关、内存滑条、内置/自定义壁纸
+
+## 尚未实现（接口与界面已留位）
+
+- 微软正版登录（OAuth 设备码流程，需一个 Azure 应用 ID）
+- Fabric / Forge / NeoForge / OptiFine 的实际安装（详情页可选项已就位，目前会提示“先装原版”）
+- 整合包 / 模组 / 资源包 / 光影市场下载，实例设置页（模组/世界/资源包/光影 四个子页）
+- 联机（EasyTier 隧道 + 联机码协议）
+
+---
+
+## 关键实现说明
+
+### 皮肤为什么纯原版也能生效
+
+不是资源包，也不是模组，而是：启动前起一个本地 Yggdrasil 服务（随机端口），用 `authlib-injector` 作为 javaagent 注入游戏：
+
+```
+-javaagent:"<userData>/plugins/authlib-injector.jar=http://127.0.0.1:<port>"
+-Dauthlibinjector.side=client
+```
+
+`authlib-injector` 属于 javaagent 层，不依赖 Forge/Fabric，所以原版直接可用。服务提供 `/`（元数据 + 公钥 + skinDomains）、`/sessionserver/session/minecraft/profile/{uuid}`（带 Base64 textures 与 `SHA1withRSA` 签名）、`/textures/{sha256}`（直接吐 PNG）。
+
+已实测：签名可通过 `signaturePublickey` 校验，纹理回读与源文件字节一致。
+
+### 图标素材
+
+界面控件（侧边栏、按钮、下拉）用内置的线性矢量图标；**游戏相关内容一律用真实贴图**，不画近似图形：
+
+- `assets/blocks/`：原版草方块、命令方块、圆石、金块，以及 Fabric / NeoForge / OptiForge / 工作台等启动器侧的方块图标（从游戏素材与 RCL 资源中整理）
+- 版本类型 → 草方块（正式版）/ 命令方块（测试版）/ 圆石（远古版）/ 金块（愚人节）
+- 加载器 → Fabric / NeoForge / OptiForge 各自的方块
+- 皮肤默认 8 个（Steve / Alex / Ari / Efe / Kai / Makena / Noor / Sunny / Zuri）
+
+### 皮肤渲染
+
+六个部位各由 6 个面片拼成立方体，UV 按原版贴图布局切。
+
+**细手臂（Alex / slim）**：两只手臂都按 3 体素宽建盒，中心内收到 ±5.5，UV 起点不变（原版 slim 皮肤右臂区域第 54 列本来就是空白），所以窄臂会紧贴躯干而不是悬空；手臂第二层在 slim 下跳过，避免发丝/肤色叠加穿进躯干。
+
+第二层同形外扩 0.5 体素、关闭背面剔除、alpha blend，并按纹理实际 alpha 判断该部位是否需要绘制。渲染器复用为头像特写（只画头部）。头像特写用 `interactive: false` 的静态模式：固定正面、不跟随拖拽也不自转，中心人物照常可拖拽旋转。
+
+### 图标来源
+
+- 版本类型、模组加载器图标直接用 RML 里的 RCL 像素素材（`assets/blocks/`：Grass / CommandBlock / CobbleStone / GoldBlock / Anvil / NeoForge / Fabric / Egg…），不重绘
+- 侧边栏、按钮这类界面控件，RCL 原先用的是图标字体（Segoe Fluent Icons），无法直接取 PNG，所以这里重绘为线性 SVG（`renderer/index.html` 里的 symbol 集）
+
+### 开启动画
+
+- 纯黑底、居中图标（168px，圆角 34）、名称与标语分两段延迟淡入
+- 最短停留 2.1 秒，之后 0.55 秒淡出并销毁节点，不占资源
+- 1.4 秒有一次兜底：把图标与文字强制推到可见状态，避免在禁用动画或 GPU 受限的环境里出现「黑屏只有背景」的情况
+
+### 稳定性
+
+Java 探测里 `spawn` 在路径非法（JAVA_HOME 指到目录、半装残留的 JDK、路径含非法字符）时会**同步抛出**，而不是走 `error` 事件。现在的处理：
+
+- `probe()` 内 try/catch 包住 `spawn`，异常直接当「这个候选不可用」
+- 每次探测加 5 秒超时，坏掉不退出进程的 JDK 不会把探测卡死
+- `detect()` 逐个候选独立 try/catch，一个坏不影响其余
+- 前端 `boot()` 失败时渲染兜底页，不再是空白窗口
+
+### 已知边界
+
+- 换皮肤要**重启游戏**才生效（客户端只在进入世界时拉一次贴图）
+- 离线注入的皮肤**只有自己看得到**，别人客户端不会连你的本地服务
+- 参考了 FCL 的协议实现思路与 RML 的功能行为，代码全部自行编写（FCL 为 GPL-3.0，未复制其代码）
+
+---
+
+## 配置文件位置
+
+`%APPDATA%\ael\`（Windows）：
+
+- `config.json` 账号、实例、壁纸、内存、Java 路径
+- `media/` 上传的皮肤、披风、壁纸
+- `plugins/authlib-injector.jar`
+- `minecraft/` 游戏目录（`versions/`、`libraries/`、`assets/`）
+
+## Modrinth 内容市场
+
+下载页的「模组 / 资源包 / 光影」三个胶囊已接 Modrinth 真实接口：
+
+- 搜索：`content:search` → `https://api.modrinth.com/v2/search`，按当前实例的游戏版本 + 加载器做 facets 过滤
+- 版本列表：`content:versions`，按游戏版本 / 加载器筛选后按发布时间倒序
+- 下载安装：`content:install`，取 primary 文件写入实例的 `mods/` `resourcepacks/` `shaderpacks/`，带 sha1 校验
+- 已装列表 / 删除：`content:list`、`content:remove`（后端已就绪）
+
+整合包（`.mrpack`）暂时仍是占位提示，下一版做多文件解析。
+
+界面验收截图见 `docs/preview/content-mod.png`、`content-detail.png`、`content-shader.png`。
+
+## 模组加载器
+
+- **Fabric / Quilt**：直接读官方 meta（FabricMC / QuiltMC）的 loader profile，合并父版本 JSON、复制原版 jar 与 natives、补齐 profile 自带的库，纯 HTTP + 落盘，不跑安装器。
+- **Forge / NeoForge**：从 Maven（优先 BMCL 镜像，其次官方）拉 `installer.jar`，调 `java -jar ... --installClient` 交给官方安装器，再合并 JSON。需要本机有对应大版本 Java（NeoForge 21 / Forge 17）。
+- **OptiFine**：官方只给网页下载，启动器不代下载，提示用户手动装。
+- 下载页版本详情里点加载器行的箭头可在线查版本列表，选好后「下载」会连加载器一起装。
+
+## 整合包
+
+- `.mrpack`（Modrinth）：读 `modrinth.index.json` → 按 dependencies 装原版 + 加载器 → 并发下载 `files` 并做 sha1 校验 → 解 `overrides` / `client-overrides`。
+- 普通 `.zip`：自动剥掉外层公共目录后解压到游戏目录。
+- 下载页「整合包」标签下可本地选文件，也可搜 Modrinth 在线整合包直接装。
+
+## 微软正版登录
+
+设备码（device code）流程，全部自写：
+
+1. `login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` 拿 `user_code`
+2. 轮询 `token` 端点（`authorization_pending` / `slow_down` / `expired_token` 都单独处理）
+3. Xbox Live `user/authenticate` → XSTS `xsts/authorize`（`XErr 2148916233` 无 Xbox 档案、`2148916238` 未成年）
+4. `api.minecraftservices.com/authentication/login_with_xbox` → `/minecraft/profile`
+5. 自动下载官方皮肤贴图；token 过期前用 `refresh_token` 静默续期，启动前刷新一次
+
+**client_id 必须你自己注册**（Azure → 应用注册 → 移动和桌面应用程序 → 启用公共客户端流），填在「设置 → 账号与登录」。没有它登录入口会直接引导你去配置，不会假装能用。
+
+## 联机（陶瓦联机 Terracotta）
+
+接入方式是官方推荐的 HTTP API（不是搬代码）：启动器把 Terracotta 官方发行包（`*-pkg.tar.gz`，约 10MB）下到 `userData/bin`，用 `--hmcl <portfile>` 拉起独立进程，读握手文件拿端口，之后只请求 `127.0.0.1:<port>` 的 `/meta` `/state` `/state/scanning` `/state/guesting` `/state/ide` `/panic`。
+
+- 房主：游戏里「对局域网开放」→ 创建房间 → 轮询到 `host-ok` 展示邀请码与成员
+- 房客：粘贴邀请码 → `guest-connecting/starting/ok`，成功后给直连地址（同时陶瓦会自动广播到多人游戏列表）
+- 界面底部按 AGPL 例外条款标注了 Terracotta 的作者与许可
+
+## 实例内的内容管理
+
+每个实例有自己的目录：`versions/{id}/mods`、`resourcepacks`、`shaderpacks`、`saves`，互不干扰；libraries / assets 仍然全局共享。版本隔离默认打开，启动时 `--gameDir` 指向实例目录。
+
+实例管理页（版本页卡片右上角的齿轮）：
+
+- 模组 / 资源包 / 光影：列出文件、开关（改后缀 `.disabled`，文件本身不动）、删除（单次确认）、从本地导入
+- 世界：列出存档，可删除、可打开实例文件夹
+- 下载页装了东西会直接进当前选中的实例
+
+**前置依赖**：点下载时会先查该版本在 Modrinth 声明的必需依赖，弹层里逐条列出，可以勾选后一键安装，也可以点「去它页面」跳到那个前置的详情页（和 FCL 的交互一致）。前置没装就跳过安装，会提示风险但允许继续。
+
+## 仍然没做的
+
+- 依赖的「自动装全部 + 递归依赖」还没做深（现在只查一层必需依赖）
+- 皮肤与账号数据「跟随账号还是跟随实例」还没定
+
+## v10：列表信息质量 / 依赖递归 / 实例账号
+
+- 实例内的模组、资源包、光影列表不再只显示文件名：主进程新增 `electron/core/jarmeta.js`，直接读 jar/zip 里的 `fabric.mod.json`、`quilt.mod.json`、`META-INF/neoforge.mods.toml`、`META-INF/mods.toml`、`mcmod.info`、`pack.mcmeta`，取名称、版本、加载器、简介、作者与内嵌封面（转 data URL，小于 700KB 才用），带 mtime+size 缓存。列表卡片改成「46px 封面 + 名称 + 版本·加载器 + 体积·简介」。读不到元信息的老 jar 才退回文件名。
+- 下载页的项目列表同样用 Modrinth 真实项目封面（`project.icon_url`），带 `referrerPolicy="no-referrer"` 和加载失败兜底，行内补上 `by 作者`。
+- 前置依赖从「只查一层」改为递归：`modrinth.dependencyTree(versionId, {maxDepth:3})` 会沿着 required 依赖继续往下走（A→B→C），弹层里二级前置标「（二级前置）」，「全部装好（含二级）」一次装完，已安装和循环依赖都会跳过。
+- 实例可以单独绑定账号：实例目录的 `ael.json` 里写 `accountId`，实例页顶栏多一个账号胶囊（默认「跟随全局：xxx」），启动时优先用实例绑定的账号，没绑就回落到全局。
+
+## v11：聚合搜索（Modrinth + CurseForge）
+
+参考 FCL 下载页的信息密度，列表每行加了三样东西：
+
+- **真实项目封面**：Modrinth 直接取 `icon_url`（真实在线上是 CDN 的 webp/png），CurseForge 取 `logo.thumbnailUrl`，启动器自己不画图标，只有读不到时兜底。
+- **下载量 + 一句话简介**：按中文习惯换成「亿 / 万」，例如「4.12亿 次下载 · 现代渲染优化…」。
+- **标签与来源徽章**：加载器（fabric / forge / neoforge）和类别（支持库、优化、光影…）做成小 chip，右侧一个绿色 `Modrinth` 或橙色 `CurseForge` 徽章，一眼看出这条来自哪个源。
+
+搜索条左侧新增「聚合搜索」胶囊，可在 聚合 / Modrinth / CurseForge 之间切换；聚合时两边一起搜、按下载量混排。
+
+CurseForge 部分（`electron/core/curseforge.js`）走官方 `api.curseforge.com/v1`，需要用户在「设置 → 账号与登录 → CurseForge API Key」填一个自申请的 Key（免费）。填了之后：搜索、版本列表、文件下载、前置（`relationType=3`，会用 modIds 批量补名字）都能用；没填就只用 Modrinth，不会报错打断。CurseForge 的整合包这一版还没接（它带了大量 projectID/fileID 重定向），先只支持 Modrinth 的 `.mrpack`。
+
+## v12：本地内容也走「项目自己的图」（读 FCL 源码后的对齐）
+
+翻了 FCL 的 `ui/manage/LocalModListAdapter.kt` 和 `fclcore/mod/modinfo/*`，它的做法不是只从 jar 里抠图，而是两步：
+
+1. 先用 `ic_cube` 占位，同时后台拿本地文件的 **sha1** 去 `RemoteModRepository.getRemoteVersionByLocalFile()` 反查（Modrinth 对应 `GET /v2/version_file/{sha1}?algorithm=sha1`），拿到 version → project，再用 `Glide` 加载 `mod.iconUrl`，顺手把标题换成项目正式名。
+2. jar 里如果自带 `icon` / `logoFile` / `pack.png`，也可以直接用。
+
+AEL 现在两层都做了：
+
+- `electron/core/jarmeta.js`：fabric.mod.json 的 `icon`、quilt.mod.json 的 `icon`、Forge/NeoForge 的 `logoFile`、旧版 `mcmod.info` 的 `logoFile`、资源包的 `pack.png`，都从压缩包里直接读出来转 data URL。
+- `electron/core/remoteicon.js`：新增。按 sha1 反查 Modrinth，拿回项目 **icon_url、正式名称、slug、projectId**；结果缓存在 `userData/cache/modicons.json`（命中 7 天、未命中 6 小时负缓存），并发 4、整批 12 秒封顶，不阻塞列表首屏。
+- 实例内列表先立刻返回内嵌 meta，主进程在后台查完通过 `content:icons` 推给渲染层，前端按文件名就地替换封面和标题（和 FCL 的逐行异步加载一样，不会整页闪）。
+- 整合包实例：安装时把 Modrinth 项目图标下载到 `%APPDATA%\ael\media\packs\{实例}.webp`，版本列表的实例卡片显示这个图标，而不是加载器小方块。
+
+CurseForge 的指纹反查（`POST /v1/fingerprints/432`）需要自己算 Murmur2 指纹，这一版先只接 Modrinth 反查；填了 CurseForge Key 后下载页和前置照旧可用。
+
+## v13：三处实测 bug 修复
+
+1. **关掉版本隔离后内容装错目录**：`contentDir()` 现在跟着 `versionIsolation` 走 —— 隔离开 = `versions/{id}`，关 = 全局 `gameDir`。存档目录、打开文件夹、实例内列表读的也都是同一个基准，和 `launch.js` 里 `--gameDir` 指向保持一致。之前关隔离时文件写进 `versions/{id}/resourcepacks`，游戏却读 `minecraft/resourcepacks`，所以装了不生效。
+2. **内容页实例提示被裁 + 重复**：实例名等于版本号时不再打印两遍；提示条加 `flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;max-width:38%`，超长时省略而不是顶出面板，`title` 里放全文。
+3. **加载器版本弹窗**：不再只给最新 4 个、也不再用一排按钮（`0.20.0（测试）` 就是被按钮宽度截断的）。改成可滚动的单选列表：全部版本都在，稳定/测试写在副标题而不是塞进名字，超过 10 个自动出现筛选框（Fabric 对 1.16.5 的四十多个版本可以直接滚或搜）。
+
+## v14：账号列表头像
+
+- 账号卡片最左侧原来的黑色单选圆点换成 **玩家皮肤头部头像**（44px，2D 从皮肤图里裁 8×8 脸 + 8×8 帽子层叠上去，最近邻放大，和启动页那颗头同一张皮肤）。
+- 选中状态的表达从圆点改成 **头像描边**（2px 深色环）+ 卡片高亮。
+- 读不到皮肤（文件被删、路径是 `/media/...` 这类 web 路径、微软账号还没拉到皮肤）时，自动退回内置 `assets/skins/steve.png` 的头部，再退一层才用肤色渐变占位，不会出现空白方块。
+- `media:dataUrl` 现在也接受 `/assets/...`、`/media/...` 这两种渲染层路径，先映射回真实文件再读，避免相对路径读失败导致头像空白。
+
+## v15：翻页、加载器互斥、皮肤渲染修正
+
+- **下载页翻页**：搜索/整合包/模组/资源包/光影列表以前一次 24 条、滑到底就没了。现在底部固定一条玻璃翻页条：左箭头上一页、右箭头下一页，中间「第 N 页 · 本页 X 个 / 共约 Y 个」；首页左箭头变灰不可点，末页右箭头同理。翻页走 Modrinth 的 `offset` / CurseForge 的 `index`，不复用第一页数据。换关键词或换下载源会自动回到第 1 页。
+- **版本详情不再截断**：项目页里的版本列表以前 `slice(0, 30)`，改为全列，靠列表自身滚动。
+- **加载器互斥**：Fabric / Quilt 与 Forge / NeoForge 互斥，OptiFine 与 Fabric / Quilt / NeoForge 互斥。选了其中一个，其余的副标题会变成红字「与 Fabric 不兼容」并禁用选择按钮，不再显示「不安装」误导人；同时只能挂一个加载器，选新的会清掉旧的。
+- **皮肤渲染**：`skin.js` 左右侧面贴图被镜像了（模型面朝 +Z，玩家右手边是 -X，所以 -X 该用贴图 (0,8) 的 right 区）。已交换，实测头正面蓝、左手边绿（16,8）、右手边红（0,8）、顶面品红，位置都对。
+- **细手臂**：上传皮肤后弹一次「Alex 细手臂 / Steve 粗手臂」，选完写进账号的 `variant`，预览立即用 3 像素窄臂重建；不再是上传 slim 皮肤却按 classic 渲染。
+
+## v15：翻页 / 加载器互斥 / 皮肤两侧 / 安装报错
+
+- **列表翻页**：内容市场一页 24 条，列表底下固定一条玻璃翻页栏「‹ 第 N 页 · 本页 X 个 / 共约 Y 个 ›」。右侧箭头下一页、左侧上一页，到边界自动置灰；换关键词、换下载源、换标签都会回到第 1 页。详情页的版本列表也不再 `slice(0,30)` 截断，能一直滚到底。
+- **加载器互斥**：Fabric / Quilt / Forge / NeoForge / OptiFine 只能挂一个。选了其中一个，其它按互斥表把状态改成红字「与 Fabric 不兼容」并禁用箭头和移除按钮（Fabric↔Forge/NeoForge/OptiFine，Quilt 同 Fabric，Forge↔NeoForge）。之前可以同时挂多个，装出来必崩。
+- **皮肤左右贴图**：三视图实测过，原来 `+X` 面用了 (0,8) 那块「右」，`-X` 面用了 (16,8)「左」，模组面朝 +Z 时玩家的右手在 -X，所以两侧是反的。现在 -X 用 right、+X 用 left，后脑和顶面也确认过朝向。
+- **细手臂**：上传皮肤后多一步确认模型（Alex 3 像素 / Steve 4 像素）。皮肤文件本身都是 64×64，光看文件分不出来，之前一律按 classic 渲染所以始终粗手臂；确认后写入账号 `variant`，预览和下次启动都按 slim 走。
+- **安装报错**：
+  - `ENOENT ... .part`：并发 32 个资源文件同时建目录，Windows 上偶发目录还没就绪。`net.download` 现在每个地址最多重试两次、每次写文件前重新 `mkdir`，仍失败才上抛。
+  - `HTTP 404`：Forge/NeoForge 的 installer jar 只试了 BMCL 一个镜像和官方 maven。现在按「BMCL → 备用镜像 → 官方 maven」逐个试，并把 NeoForge 1.20.1 的版本号前缀特判成 `47.x`（其余版本仍按 minor 走）。
+
+## v15.1：陶瓦联机修复 + Java 自动安装
+
+- **陶瓦 `invalid distance code`**：这个报错来自 gzip 解压，说明陶瓦内核包下载不完整（被代理/CDN 截断，或拿到的其实是错误页）。现在：
+  - 下载完先 `zlib.gunzipSync` 做一次完整性校验，坏包直接删掉重新下一次，两次都坏才报错，并提示可以手动把内核放进目录；
+  - 拿内核地址不再只依赖 GitHub API（被限流时返回 403，之前的兜底文件名和真实资产名对不上，会 404）。现在改为「API → `releases/latest` 的 302 tag → 发行页 `expanded_assets` 里的真实文件名」三级回退，`terracotta-0.4.2-windows-x86_64-pkg.tar.gz` 这种命名能准确命中；
+  - 内核有了真正的 `bin/terracotta`，`--hmcl` 握手正常，实测起进程 1 秒内写端口文件、`/meta` 200。
+- **Java 运行时自动安装**（对齐 FCL 的行为）：`javaauto.js` 接进了三条链路，本地没有合适 Java 时静默下载 Temurin JRE 并用它，不再要求用户配环境变量。
+  - 启动游戏：`launch.js` 读版本 json 的 `javaVersion.majorVersion`（没有就 8），系统里没有正好/更高的版本就调 `javaauto.ensure`；
+  - 装加载器：Forge / NeoForge / OptiFine 跑 installer 前也一样，缺 Java 先装（NeoForge 要 21，其余 17）；
+  - 安装包统一放 `{userData}/java/jre-{major}`，下载缓存在 `{userData}/cache`；Windows 用 zip（`tar -xf`，回退 PowerShell `Expand-Archive`），macOS/Linux 用 tar.gz，装好会跑一次 `java -version` 验证。
+- 启动胶囊在装 Java / 下载运行库时显示进度文字，不再是干等。
+
+## v16：联机下载兜底、Java 提示与安装失败、数据目录迁移
+
+- **皮肤**：确认皮肤已经对齐（正面 8×8 脸区、两侧 (0,8)/(16,8)、顶 (8,0)、底 (16,0)），并补上了两类以前会显示“错位”的皮肤：高清皮肤（128×128 等，之前按 64 换算所以整块贴图偏一半）和 64×32 老皮肤（左臂/左腿由右臂/右腿镜像生成，不再整条空白）。三种尺寸渲染结果逐像素一致。
+- **联机下载**：`fetch failed` 是 GitHub 在你那边连不上。现在内核地址会依次尝试 `github.com` → `ghproxy.net` → `gh-proxy.com` → `mirror.ghproxy.com`，每个地址仍做 gzip 完整性校验；全部失败时错误卡片上多一个「手动导入内核」按钮，可以直接选自己下好的 `terracotta-*.tar.gz` / `terracotta.exe`，自动解包放到 `bin/terracotta`。上次留下的半截内核（<1MB）会先删掉再下。
+- **Java 不再“报失败却还在下”**：同版本 Java 的安装任务合并成一个（设置页的「自动安装」和启动时的自动安装不会并行跑两份），下载失败会 abort 连接、删掉 `.part` 与半截缓存再报错；失败后不会再出现“进度条还往前走”的错乱。
+- **缺 Java 先问再装**：安装原版/加载器/整合包时、以及点启动时，如果本机没有对应大版本的 Java，会先弹「这个版本需要 Java X，是否一起安装」，确认后才下载（约 45MB，装到启动器自己的数据目录），拒绝则先跳过、下次再问。
+- **数据目录跟着软件走**：默认数据根目录从 `%APPDATA%` 改成 **软件本体所在目录的 `AnvilExplorerData`**（不可写时自动退回 AppData）。之前的 minecraft、缓存、Java、图片、插件都放这里。
+- **一键迁移**：设置 →「数据目录」显示当前路径，点「迁移」把 minecraft（含存档/模组/资源包/光影）、cache、java、media、plugins 全部复制到软件目录；也可以点齿轮自己选目录。复制完成写配置、**重启后生效**，旧目录不自动删。
+
+## v17：修首次启动白屏（store 循环依赖）与便携版数据目录
+
+- **首次启动白屏**：`userRoot()` 里直接 `store.get('dataRoot')`，但 `store` 本身是用 `userRoot()` 算出来的配置路径创建的，形成循环；首次启动 `store` 还是 `null`，直接抛 `Cannot read properties of null (reading 'get')`，窗口白屏、`AnvilExplorerData` 也不会建。现在改成 `store && store.get ? store.get('dataRoot') : null`，没 store 时先走默认目录，再创建 store。
+- **便携版数据被写进 %TEMP%**：便携版会把程序解到临时目录运行，`app.getPath('exe')` 指向的是临时目录，数据会随临时目录一起清掉。新增 `appBaseDir()`：优先 `process.env.PORTABLE_EXECUTABLE_DIR`，再退回 `path.dirname(app.getPath('exe'))`；`data:info` 里也带上 `portable` 标记。
+
+## v18：内置 Java 运行时与联机内核（不依赖 GitHub / Adoptium）
+
+- `vendor/java/` 内置 Windows x64 的 Temurin JRE **8 / 17 / 21 / 25**（`jre-8-win-x64.zip` 等）。`javaauto.ensure()` 先找内置包，命中就本地解压（`adm-zip`，不需要系统 tar），完全不联网；没有对应版本才走原来的下载逻辑。
+- `vendor/terracotta/` 内置 `terracotta-0.4.2-windows-x86_64-pkg.tar.gz`。联机准备内核时优先用它解出 `bin/terracotta.exe`，GitHub 连不上也能联机；内置包损坏才回退到镜像下载/手动导入。
+- `package.json` 增加 `extraResources: [{from:"vendor",to:"vendor"}]`，打包后运行时从 `process.resourcesPath/vendor` 读取；开发态从项目 `vendor/` 读取。
+- 新增 `scripts/fetch-vendor.js`：一条命令重新拉齐四个 JRE 和最新联机内核，版本升级时用。
+- 顺手修了 `ensureBinary` 把日志函数当进度回调传的旧 bug（会导致进度条输出成一段文字）。
+
+## v19：安装面板「隐藏」改成右下角进度球
+
+- 点安装浮窗的「隐藏」不再只是 `display:none`，而是收成右下角一个 58px 的小圆球（和主界面同风格的白色玻璃 + 环形进度），球心显示百分比，`onTaskProgress` 会持续刷新。
+- 点圆球把原来的安装面板叫回来，球自动消失；安装结束（`done()`）时球和面板一起清掉，不会留个 0% 的球在角落。
+- 同时把 `ensureBinary` 原来把日志当进度回调传的 bug 修了（v18 已提，这里对齐说明）。
+
+## v20：安装面板统一（游戏 / 模组 / 整合包）
+
+- 之前 `taskFloat` 只在「下载版本」这一条流程里用，模组/资源包/光影、前置一键装、整合包都没有面板，只弹个 toast，进度无处可看。
+- 现在浮窗挪到 `ui.js` 统一导出 `taskFloat(title)`，所有安装入口都套上：原版/加载器安装、内容市场装模组/资源包/光影、Modrinth 整合包、本地 `.mrpack` 整合包。
+- 任何一个安装任务都能点「隐藏」收成右下角进度球（环形百分比），点球恢复面板；任务结束面板和球一起清掉，不会多任务互相覆盖。
+- 进度监听也收拢成一份（`ui.js`），不会出现两处监听抢同一个 task:progress。
+
+## v21：下载页加载兜底（刷新 + 卡住重试）
+
+- 内容市场搜索栏右侧固定加一个刷新按钮（`refresh` 图标），点一下回到第 1 页重新拉当前关键词/来源/实例的组合，不用退出页面或重开启动器。
+- `load()` 里加了 6 秒看门狗：超过 6 秒列表还没出结果，会在加载动画下面出现「重新加载」按钮；点它重新发起同一次请求，成功/失败都会清掉定时器，页面切走时也会清理，不会留孤儿按钮。
+- 这个重试只重发前端请求，不动已装到一半的文件；如果是在装某个模组时卡住，仍然看安装浮窗（右下角进度球），那个走的是主进程下载。
+
+## v22：启动失败不再「静默消失」
+
+- 启动前先校验：classpath 里每个库都必须存在，缺库直接报「实例缺少 N 个运行库」并列出前几个文件名；`natives/` 为空时会从 libraries 里的 natives 包（adm-zip）补解一次，避免 1.13+ 因缺 LWJGL 本地库闪退。
+- 支持 `inheritsFrom`：带父版本的 json（部分整合包/加载器）在启动时与父 json 合并 libraries / arguments / assetIndex / mainClass / javaVersion，不再只拿半份清单去拉 JVM。
+- 进程退出会回报：main 监听 `exit`/`error`，非 0 退出把最后 40 行日志通过 `launch:crash` 发给界面，开始页用弹窗展示并提示完整日志路径 `数据目录/logs/launch-latest.log`；启动成功不再误报。
+- 每次启动都会把完整命令行 + 末尾日志写到该文件，方便对照 PCL/RCL 的参数差异。
+
+## v23：authlib-injector 坏包导致「退出码 1」修复
+
+- 现象：启动弹窗 `Error opening zip file or JAR manifest missing: ...\AnvilExplorerData\plugins\authlib-injector.jar`，JVM 直接 `Error occurred during initialization of VM`，游戏没起来。
+- 根因有两处：① 旧缓存里留着上次没下完的坏 jar，`net.download` 见到目标文件已存在就直接跳过，坏包永远修不掉；② 传给 JVM 的 `-javaagent:"路径=地址"` 带了引号，走 `spawn` 时引号会被当成路径的一部分。
+- 现在 `skin.js` 新增 `jarLooksValid()`：大小 > 100KB、文件头是 `PK`、能读到 `META-INF/MANIFEST.MF` 三条都过才算可用；不可用先删掉旧文件再重下（官方地址 + 镜像回退），下完再校验一次，还是坏就删掉。
+- 拿不到可用注入器时 `ensureAuthlibInjector` 返回 `null`，不再抛错拖垮启动；`main.js` 检测到 `null` 就跳过注入并写日志——游戏正常启动，只是这次离线皮肤不生效。
+- `-javaagent` 参数去掉引号，避免 JVM 报打不开 jar；启动失败日志仍会写进 `数据目录/logs/launch-latest.log`。
+
+## v24：Java 运行时可挑可选（内置标记 + 导入 + 实例级切换）
+
+- 缺 Java 时不再只有「确认下载」一个按钮：会弹出 Java 选择面板，列清楚每个版本从哪来——内置的 8 / 17 / 21 / 25 打「内置」标签（随启动器带，解压即用、不用联网），本机扫到的打「本机」，手动导进来的打「已导入」，还没解压的内置版本标「待安装」。
+- 选一个点「确定并安装」，内置版本直接解压（进度在安装浮窗/右下角进度球里），解压完立刻切成这个 Java；面板底部还有「导入 Java…」，直接选本机的 java.exe，探测出版本号后存进配置，下次还能选。
+- 设置页的 Java 行换成「切换 Java」，打开同一套面板，可以选「自动选择」或指定某一份；选完立即生效并写进配置。
+- 开始页实例行下面多了一行 Java 显示（如「Java：jre-17/bin/java.exe（本实例）」），点一下就只给当前实例换 Java，存在实例的 ael.json 里（`javaPath`），启动时实例的优先级高于全局设置。
+- 启动前的检测也改了：如果已经指定过 Java（实例或全局）且路径有效、版本够用，就不再弹「本机没有 Java」，避免每次启动都被拦。
+- 新增主进程接口：`java:list`（内置/已解压/系统/已导入全量清单）、`java:install`（指定大版本装）、`java:import`（导入探测）、`java:select`（全局切换）、`instance:setJava`（单实例切换）。
+
+## v25：三个致命 bug（离线账号 / 大文件下载 / 内置 Java 看不见）
+
+1. **离线账号启动必崩**：`launch:start` 之前用 `finally { setTimeout(() => ygg.close(), 500) }`，spawn 完 JVM 半秒就把本地 Yggdrasil 关了。authlib-injector 是等 JVM 起来、类加载时才去拉 metadata，结果 `Failed to fetch metadata: Connection refused`，直接退出码 1。现在改成挂到子进程的 `close` 上（游戏退出才关服务），launch 失败时才立刻收摊。
+2. **大文件下载被写坏**：`net.js` 里 `Readable.fromWeb(res.body)` 既 `.on('data')` 统计进度、又交给 `pipeline` 落盘，同一个流消费两次，字节错乱（Temurin 46MB 大小对但 `gzip -t` 报 invalid compressed data，陶瓦报 invalid block type）。改成管道里插一个 `Transform` 计数，下载完再校验 `loaded !== total` 就报错删包；开了 gzip/br 传输时用 `content-length` 比不了，只跳过这层校验。没有 sha1 的包如果已存在但大小为 0 或小于 `minSize`，一律当坏包重下，不再「点重试永远同一个错」。
+3. **内置 Java 装了等于没装**：`java.js` 的 `candidates()` 只扫系统目录，从不看 `<userRoot>/java/jre-*` 和 `vendor/java`，所以解压完 jre-17 依然显示系统里那份 Java 11。现在 `setRuntimeRoots()` 把启动器自己的运行时目录注入探测（也扫 resources/vendor/java 下解压出来的 jre），探测结果带 `source: launcher|system`。
+4. **启动前按版本校验 Java**：`launch.js` 的 `ensureJava` 不再「配置了就用」——指定的路径也会 `probe` 一次，8/11 这类老版本必须 major 完全相等，17 之后才允许向上兼容；不满足就换合适的或按 major 自动解内置包。`java:check` 的「有没有 Java」也改成同一套规则，避免明明只有 Java 11 却放行 1.16.5。
+
+## v26：加载器实例 `ClassNotFoundException: ...KnotClient`
+
+- 现象：Fabric 实例启动到主类阶段退出码 1，日志里 authlib-injector 已经跑起来了（说明 Java、jvm 参数、注入器都正常），但 `找不到或无法加载主类 net.fabricmc.loader.impl.launch.knot.KnotClient`。
+- 根因是父子版本合并在两处都写错，加载器的库被整批丢掉：
+  1. `install.js` 的 `collect()` 判断的是 `json.inheritFrom`（少一个 s），而 Mojang 字段叫 `inheritsFrom` —— 加载器 profile 从来没进过合并分支，写盘的 json 只有自己那几行。
+  2. `launch.js` 的合并写反了：`own` 是子版本自己的库名集合，却拿它去过滤子版本 `!own.has(...)`，结果子库全被丢掉，只剩父版本的库。`KnotClient` 在 fabric-loader 的 jar 里，classpath 上没有，自然 ClassNotFound。
+- 现在 `collect()` 正确合并：子版本的库全部保留，父版本里同名的那几份让给子版本；`arguments.game` / `arguments.jvm` 也做拼接（之前会被子版本整体覆盖，丢掉 `--username` 之类的参数）。合并完删除 `inheritsFrom` 字段再落盘，避免启动时二次继承把参数拼两遍。
+- `launch.js` 同样的合并逻辑也改正了，所以**已经装好的旧加载器实例不用重装**，启动时会自己把父版本的库补齐。
+- 验证：用父 `26.1.2` + 子 `fabric-loader-0.20.0-26.1.2` 的假版本目录跑合并，结果 mainClass 是 KnotClient、libraries 同时含父库与 fabric-loader / asm、game 参数与 jvm 参数都在、`inheritsFrom` 已清掉。
+
+## v27：自定义皮肤在游戏里不生效
+
+- **最要命的一处**：离线账号启动时传的是 `--userType legacy`。这个值下客户端不走标准 profile 拉取流程，authlib-injector 根本拦不到，游戏里永远是默认皮肤。现在离线账号统一用 `mojang`（微软账号仍是 `msa`）。
+- **高清皮肤被原版忽略**：上传 128×128 这类皮肤，原版客户端只认 64×64。现在启动前用 `nativeImage` 规范成 64×64（64×32 老皮肤保持原样），上传时也会提示「高清会自动压缩」。
+- **纹理地址带版本参数**：`/textures/<hash>?v=<启动时间>`，避免客户端抱着上次失败时的缓存不放。
+- **补齐 authserver 端点**：`/authserver/authenticate`、`/refresh`、`/validate`、`/invalidate` 之前都是 404，客户端会把 token 判成失效、放弃 profile 属性。现在返回 accessToken `0` 与 selectedProfile。
+- **皮肤链路单独留日志**：每次启动清空并写 `数据目录/logs/skin-latest.log`，记录 profile 请求、纹理哈希与尺寸；启动 40 秒后自检一次——一次 profile 请求都没有，就在日志里明说「注入器可能没生效」。
+
+## v29
+
+- 皮肤：上传/保存时统一压到 64×64（64×32 老皮肤保持），高清图会被原版当成没有皮肤
+- 启动前对旧账号的皮肤文件做一次规范化，缩好后落盘并改账号指向，避免每次启动重算
+- 补 `-Dauthlibinjector.yggdrasil.prefetched=<base64>`，并把 `-javaagent` 的地址补上尾斜杠（与 FCL/HMCL 一致的做法）
+- 新增本地皮肤兜底：`resourcepacks/AEL-Skin.zip` 替换默认 Steve/Alex 纹理，并自动写进 `options.txt` 的启用列表；注入万一不生效，自己看到的仍是自己的皮肤
+- 新增 `logs/skin-latest.log`：记录皮肤尺寸、本地 Yggdrasil 状态、profile 请求次数，以及 40 秒无请求的告警
+- 新增 Windows 输入法处理：对游戏窗口调用 `ImmAssociateContext(hwnd, NULL)` 解绑输入法（只影响该窗口，不改系统设置），由一个小守护进程每 3 秒复查句柄，全屏切换或窗口重建后重新解绑，直到游戏退出；启动器启动后主动让出焦点
+- 设置 → 启动器设置新增「游戏窗口关闭输入法」开关（默认开启）
+
+## v28：许可证改为 GPL-3.0
+
+- `package.json` 的 `license` 从 `MIT` 改为 `GPL-3.0-only`。
+- 根目录新增 `LICENSE`（GNU GPL v3 官方全文）与 `LICENSE.txt`（同内容，给 NSIS 安装器的许可页用），`build.files` 已把两份都打进安装包。
+- NSIS 安装向导新增许可页（`build.nsis.license = LICENSE.txt`），安装时会展示 GPLv3 全文。
+- 设置页「启动器设置」新增「关于」区块，写明版本、GPL-3.0、许可证文件位置以及第三方组件各自的许可。
+- README 顶部新增「许可证」章节，说明分发义务（随附许可证与源码）与第三方组件（three.js MIT、Terracotta AGPL-3.0、Temurin JRE GPLv2+CE、authlib-injector GPL-3.0）。
+
+## v30：对着 FCL 源码重做离线皮肤，输入法改成"临时改热键"
+
+这一版不是再猜参数，而是把 FCL（`FCL-Team/FoldCraftLauncher`，GPL-3.0，只读参考、没有拷贝代码）的那套离线皮肤实现逐项读完，把能用的组合对齐过来，并补齐新版客户端会走的端点。
+
+- **聊天签名与账号类型**：装好注入器时 `--userType` 直接用 `msa`（FCL 的 `OfflineAccount.logIn()` 就是 `USER_TYPE_MSA`）；没装注入器时仍用 `mojang`，避免客户端去请求微软接口。
+- **注入参数只留两条**：`-javaagent:<jar>=http://127.0.0.1:<port>` 与 `-Dauthlibinjector.side=client`。去掉了 `prefetched`（FCL 不用；注入器若解析失败会直接初始化失败）和多余的尾斜杠。另外加 `-Dauthlibinjector.debug=verbose`，注入器会写 `authlib-injector.log`。
+- **profile 不再挑 UUID 写法**：`/sessionserver/session/minecraft/profile/*` 一律返回本角色，32 位、带连字符、大写都认（之前只认 32 位小写，客户端换一种写法就是 404，皮肤直接没了）。
+- **补齐 `api.minecraftservices.com` 被重定向后的端点**：`/minecraftservices/minecraft/profile`（含 `skins` / `capes` 数组、`variant` 为 `CLASSIC`/`SLIM`）、`/profile/skins`、`/profile/capes`、`/player/attributes`、`/publickeys`、`/player/certificates`，其余 `/minecraftservices/*` 返回 204。旧版客户端走 sessionserver，新版会走这一套，缺了就只能看到默认皮肤。
+- **纹理响应头按规范补齐**：`Etag`、`Cache-Control: max-age=2592000, public`，纹理 URL 不再带 `?v=`（换皮肤时内容哈希本身就变了）。
+- **`hasJoined` 按规范**：没有 `username` 参数返回 204，名字不匹配也 204，不再无脑返回完整 profile。
+- 顺手补了老式的 `/skins/MinecraftSkins/<name>.png`。
+- **新增「皮肤诊断」**（设置 → 全局游戏设置）：一次列出账号、皮肤文件、注入器路径、游戏目录、`AEL-Skin.zip` 是否生成、`options.txt` 里的 `resourcePacks` 实际内容，再加上本次启动的 `skin-latest.log` 尾部与 `authlib-injector.log` 尾部。
+
+输入法（Ctrl+空格 跳不起来）：
+
+- 之前只对窗口 `ImmAssociateContext(hwnd, NULL)`。但 Ctrl+空格是系统级的中英切换热键，在按键进入窗口之前就被 TSF 吃掉了，解绑窗口治不了它。
+- 现在启动游戏时**临时**做三件事：备份并清空 `HKCU\Control Panel\Input Method\Hot Keys\00000010` 的 `Key Modifiers` / `Virtual Key`（就是 Ctrl+空格）；把 `HKCU\Keyboard Layout\Toggle` 的 `Hotkey` / `Language Hotkey` / `Layout Hotkey` 设为 3（关闭输入法热键）；游戏窗口出现后解绑 IME 并把这个窗口切到 0409 键盘布局。
+- 游戏进程退出后脚本自动写回原值；如果启动器被强杀没来得及恢复，设置页有「恢复输入法热键」按钮一键还原。
+- PowerShell 改成写到 `数据目录/cache/ael-ime.ps1` 再用 `-File` 执行，避免 `-Command` 里的 here-string 被转义搞坏；过程写在 `cache/ime-latest.log`，启动器主日志会提示成功或没等到窗口。
+
+## v31：许可证改为 AGPL-3.0
+
+- 许可证从 GPL-3.0 换成 **AGPL-3.0**（SPDX：`AGPL-3.0-only`）。GPL 只管「分发」，把程序改成网络服务供人使用、却不分发副本，GPL 第 13 条补不上这个缺口；AGPL 第 13 条（Remote Network Interaction）要求：通过网络与用户交互时必须向这些用户提供 Corresponding Source。
+- `LICENSE` 与 `LICENSE.txt` 换成 AGPL v3 官方全文（661 行，34,523 字节，取自 gnu.org）；NSIS 安装许可页照旧读 `LICENSE.txt`。
+- `package.json` 的 `license` 字段、`app:bootstrap` 返回的 `license`、设置页「关于」区块全部改为 AGPL-3.0，并写明第 13 条的义务。
+- README 的许可证章节重写：说明为什么选 AGPL、分发与网络服务两种场景下的义务、第 13 条与 GPLv3 代码组合的兼容路径；顺带把 authlib-injector 的许可证标注修正为 AGPL-3.0（附 AUTHLIB-INJECTOR 例外）。
+
+## v33：皮肤资源包不再"说成功"，微软登录变成填一次
+
+三个反馈各打一处：
+
+**皮肤资源包（离线皮肤的第 5 次反馈）**
+- 之前 `skinpack` 里所有 `catch` 都是空的，写失败也当成功——这正是"日志说已生成、目录里没有"的来源。现在 `build()` 写完逐个校验：文件在不在、字节数有没有比皮肤还小，不对就抛错；`enable()` 写完回读 `options.txt`，确认 `file/AEL-Skin.zip` 真的在启用列表里，不在就抛错。异常写进 `logs/skin-latest.log`，不再吞。
+- 启动日志把资源包的**绝对路径 + 字节数 + 条目数**打出来，`options.txt` 是新建还是更新也标出来。
+- 设置页「皮肤诊断」旁边新增**重建皮肤资源包**：不启动游戏，立刻写两个候选目录并回报每个目录的结果（成功给路径/字节/条目，失败给原因）。这样可以先确认包落地，再谈注入器。
+- 诊断里资源包那段补了字节数与"是否真的在 options.txt 里启用"。
+
+**Ctrl+空格**
+- 跳跃已经好了，剩下的是双入口的闭环：设置页新增「当前状态」——读 `cache/ime-hotkey-backup.json` 判断热键是否被临时改写，旁边两个按钮「立即关闭切换」「恢复输入法热键」，点完立即刷新状态。
+
+**微软 client_id（体验断层）**
+- 新增 `electron/clientid.js`，三层取值：设置页手填 > 环境变量 `AEL_CLIENT_ID` > `package.json` 的 `ael.msClientId`。
+- 设置页新增**固化到打包配置**：填一次就写进 `package.json`，之后你自己打出来的 EXE 里 `client_id` 已经内置，别人拿到就能直接登，不用去 Azure。
+- 粘贴容错：整段「应用程序(客户端) ID：xxxx」也能识别，自动抠出 GUID。
+- 账号页弹窗改成「还差一个 client_id」，带**打开 Azure 申请页**和「两步就能拿到」说明；文案里直说：不能用别人启动器注册的 ID（会被吊销），但你自己注册一次就能固化成"内置"。
+
+## v32：资源包兜底真的落地，输入法双向入口
+
+上一版诊断暴露了一个乌龙：日志写「已生成/更新本地皮肤资源包并启用」，但游戏目录里根本找不到 `AEL-Skin.zip`，`options.txt` 也不存在——包写到了游戏不读的那个目录里。
+
+- `AEL-Skin.zip` 现在同时写进 **实例目录**（`versions/<id>`）与 **游戏根目录**（`minecraft`），写完后校验文件是否真的存在并记录字节数；`options.txt` 的 `resourcePacks` 启用列表两处都写。
+- 资源包覆盖的纹理路径加全：`entity/player/wide|slim/{steve,alex,ari}.png`（1.19.3+）与老的 `entity/{steve,alex}.png`。
+- 启动日志改成实时落盘到 `logs/launch-latest.log`（每 400ms 刷一次，退出时追加退出码与启动命令），不再只在崩溃时写一份。
+- 「皮肤诊断」新增：两个候选目录各自的资源包与 `options.txt` 状态、**启动日志里与注入器相关的行**（`Authentication server`、`agent`、异常等）。诊断截图显示：注入器确实加载了、metadata 请求也到了本地服务，但客户端 40 秒内一次 profile 都没请求——问题不在响应内容，而在客户端没走这条链路，需要靠启动日志里的注入器输出继续定位。
+- 输入法设置变成双向：除了「恢复输入法热键」，新增「立即关闭切换」——不启动游戏也能马上把 Ctrl+空格 的中英切换关掉（脚本 `-ApplyOnly` 模式，改完即退出）。
