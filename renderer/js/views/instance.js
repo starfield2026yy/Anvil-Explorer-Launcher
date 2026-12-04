@@ -1,6 +1,7 @@
 // 实例管理：当前版本自己的模组 / 资源包 / 光影 / 世界
 import { state, refresh, navigate } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, confirmDanger, emptyState, loadingState, pickList } from '../ui.js';
+import { exportPackFlow } from '../exportpack.js';
 
 const W = window.ael;
 
@@ -54,6 +55,8 @@ export function renderInstance(data, ctx) {
       if (files.length) { toast(`已导入 ${files.length} 个文件`); fill(); }
     } catch (e) { toast(e.message); }
   } });
+
+  const exportBtn = iconButton('box', () => exportPackFlow(id), '把这个实例导出成整合包', 'capsule sm icon-only');
 
   const folderBtn = iconButton('folder', () => W.openInstanceFolder(id), '打开实例文件夹', 'capsule sm icon-only');
 
@@ -197,6 +200,7 @@ export function renderInstance(data, ctx) {
           <div class="card-title">${s.name}</div>
           <div class="meta-line">最近修改 ${d.toLocaleDateString()} ${d.toLocaleTimeString().slice(0, 5)}</div>
         </div>`;
+      card.appendChild(iconButton('box', () => exportPackFlow(id, { world: s.name }), '把这个世界连同模组打成整合包', 'capsule sm icon-only'));
       card.appendChild(iconButton('trash', async () => {
         if (!await confirmDanger('删除存档', `将删除世界「${s.name}」，不可恢复。`, '删除')) return;
         await W.deleteSave({ id, name: s.name });
@@ -239,7 +243,7 @@ export function renderInstance(data, ctx) {
   }
 
   buildTabs();
-  topBar.append(back, head, tabsBox, accBtn, importBtn, folderBtn);
+  topBar.append(back, head, tabsBox, accBtn, importBtn, exportBtn, folderBtn);
   page.append(topBar, body);
   fill();
   return page;

@@ -1,10 +1,7 @@
 // 整合包：本地文件安装 + Modrinth 在线整合包
-import { state, refresh } from '../app.js';
-import { capsule, icon, panel, toast, taskFloat } from '../ui.js';
+import { capsule, panel } from '../ui.js';
 import { renderContent } from './content.js';
-import { ensureJavaPrompt } from '../ui.js';
-
-const W = window.ael;
+import { importPackFlow } from '../importpack.js';
 
 export function renderModpack(data, ctx) {
   const box = document.createElement('div');
@@ -16,41 +13,15 @@ export function renderModpack(data, ctx) {
   const text = document.createElement('div');
   text.style.cssText = 'flex:1;min-width:0';
   text.innerHTML = `<div style="font-size:13.5px;font-weight:650">从文件安装整合包</div>
-    <div style="font-size:11.5px;color:rgba(24,25,29,.6);margin-top:3px">支持 Modrinth 的 .mrpack，也支持直接塞了 mods 目录的 .zip</div>`;
+    <div style="font-size:11.5px;color:rgba(24,25,29,.6);margin-top:3px">支持 .mrpack / CurseForge / MultiMC 实例 / 只有 mods 的 zip；选完会自己装游戏版本，没写版本的会当场问你</div>`;
 
-  let picked = null;
-  const nameEl = document.createElement('div');
-  nameEl.style.cssText = 'font-size:11.5px;color:rgba(24,25,29,.55);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-
+  // 版本页、这里都走同一个导入流程：选文件 → 识别 → 装原版和加载器 → 铺文件
   const pickBtn = capsule({
-    label: '选择文件', cls: 'sm',
-    onClick: async () => {
-      const p = await W.pickModpack();
-      if (!p) return;
-      picked = p;
-      nameEl.textContent = p.name;
-      nameEl.title = p.path;
-    },
+    label: '选择文件并导入', icon: 'download', cls: 'sm selected',
+    onClick: async () => { await importPackFlow(); },
   });
 
-  const installBtn = capsule({
-    label: '安装', icon: 'download', cls: 'sm selected',
-    onClick: async () => {
-      if (!picked) return toast('先选一个整合包文件');
-      const task = taskFloat(`安装整合包 ${picked.name}`);
-      try {
-        await ensureJavaPrompt({});
-        const res = await W.installModpack({ file: picked.path, name: picked.name });
-        task.update(1, '安装完成');
-        await refresh('instances');
-        toast(res.id ? `已创建实例 ${res.name}` : '已解压到游戏目录');
-      } catch (e) {
-        toast('安装失败：' + e.message);
-      } finally { task.done(); }
-    },
-  });
-
-  bar.append(text, nameEl, pickBtn, installBtn);
+  bar.append(text, pickBtn);
 
   const sub = document.createElement('div');
   sub.className = 'panel caps-bar';

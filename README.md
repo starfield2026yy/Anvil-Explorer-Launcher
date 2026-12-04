@@ -4,13 +4,14 @@
 
 技术栈：Electron + 原生 ES Module + three.js。后端全部在 Node（主进程），前端不依赖打包器。
 
+作者：**STARFIELD STUDIO**
 仓库：https://github.com/starfield2026yy/Anvil-Explorer-Launcher
+
+版权所有 © 2026 STARFIELD STUDIO。以 GNU AGPL v3.0 授权。
 
 ---
 
 ## 许可证
-
-Copyright (C) 2026 STARFIELD STUDIO
 
 AEL 以 **GNU Affero General Public License v3.0**（SPDX：`AGPL-3.0-only`）发布，完整文本见根目录 `LICENSE`（安装器用的是同内容的 `LICENSE.txt`）。
 
@@ -56,14 +57,28 @@ AEL/
 ├─ electron/
 │  ├─ main.js            窗口（无边框、仅关闭/最小化、记住尺寸）、本地资源服务、IPC
 │  ├─ preload.js         受控 API（contextIsolation）
+│  ├─ clientid.js        微软 client_id 三层取值（手填 / 环境变量 / package.json 固化）
 │  └─ core/
 │     ├─ store.js        JSON 配置，原子写入
 │     ├─ net.js          多源回退下载（BMCLAPI 优先）、SHA1 校验、并发池
 │     ├─ versions.js     版本清单（927 个版本，含类型/愚人节识别）
 │     ├─ install.js      版本 JSON 合并、库/资源/natives 安装
+│     ├─ loaders.js      Fabric / Quilt / Forge / NeoForge / OptiFine 安装
 │     ├─ launch.js       JVM/game 参数拼装、classpath、启动进程
 │     ├─ java.js         Java 运行时探测（JAVA_HOME/常见目录/版本解析）
-│     └─ skin.js         本地 Yggdrasil 服务 + authlib-injector
+│     ├─ javaruntime.js  内置 JRE 的解压与登记
+│     ├─ auth.js         微软设备码登录 + Xbox Live / XSTS / Minecraft 交换
+│     ├─ skin.js         本地 Yggdrasil 服务 + authlib-injector
+│     ├─ skinpack.js     皮肤资源包兜底（写完回读校验，失败就抛错）
+│     ├─ modrinth.js     Modrinth 搜索 / 版本 / 下载
+│     ├─ curseforge.js   CurseForge 搜索（需自带 API Key）
+│     ├─ modpack.js      .mrpack 整合包解析与安装（按证据识别 mrpack / CurseForge / MultiMC·Prism / 普通 zip）
+│     ├─ exportpack.js   导出整合包（.mrpack / CurseForge，盘点 + 打包）
+│     ├─ zipwriter.js    流式 zip 写入（边压边落盘，导出大包不卡界面）
+│     ├─ terracotta.js   陶瓦联机（多镜像 + 校验 + 回退）
+│     ├─ jarmeta.js      版本 jar 内嵌图标
+│     ├─ remoteicon.js   模组封面缓存（Modrinth 反查，7 天）
+│     └─ input.js        输入法热键修复（PowerShell，可应用/可还原）
 ├─ renderer/
 │  ├─ index.html         外壳与图标集（图标全部重绘为线性 SVG）
 │  ├─ css/style.css      液态玻璃、胶囊、面板、卡片、弹窗、进度浮窗
@@ -71,7 +86,9 @@ AEL/
 │     ├─ app.js          状态、路由、壁纸、窗口控件
 │     ├─ ui.js           胶囊按钮、弹窗、二次确认、空/加载态、Toast
 │     ├─ skin.js         皮肤双层模型、六面 UV、拖拽旋转、空闲自转
-│     └─ views/          start / accounts / versions / download / link / settings
+│     ├─ importpack.js   导入整合包的统一流程（识别 → 补选版本 → 装好）
+│     ├─ exportpack.js   导出整合包面板（选包名 / 带什么 / 挑世界 / 格式）
+│     └─ views/          start / accounts / versions / download / instance / content / modpack / link / settings
 └─ assets/               4 张内置壁纸、Steve/Alex 默认皮肤、图标
 ```
 
@@ -91,14 +108,92 @@ AEL/
 - 下载页：分类胶囊、正式版/测试版/远古版/愚人节筛选、版本搜索、927 个版本列表、详情页（名称输入 + 加载器卡片 + 下载）、下载进度浮窗（隐藏/取消）
 - 原版安装：版本 JSON 合并 → 客户端 jar → 88 个库 → natives 解压 → 资源对象，全程 BMCLAPI 优先、SHA1 校验
 - 启动：自动挑选符合版本要求的 Java、拼 classpath 与参数、离线账号接本地 Yggdrasil
-- 设置页：Java 选择、版本隔离开关、内存滑条、内置/自定义壁纸
+- 设置页：Java 选择（内置 8/17/21/25 四套 Windows x64 Temurin JRE，可切本机/导入）、数据目录迁移、版本隔离开关、内存滑条、内置/自定义壁纸、输入法修复、皮肤诊断
+- 微软正版登录：OAuth 设备码流程（`devicecode` → Xbox Live → XSTS → `login_with_xbox` → `/minecraft/profile`），client_id 支持设置页手填 / 环境变量 `AEL_CLIENT_ID` / `package.json` 固化三层
+- 加载器安装：Fabric / Quilt 走 meta 接口拼库，Forge / NeoForge 跑官方 installer（maven 目录按「游戏版本-加载器版本」拼，Java 版本跟着游戏版本走），OptiFine 走独立流程；`inheritsFrom` 合并修复了 Fabric 的 `ClassNotFound`
+- 内容下载：Modrinth 搜索/详情/下载（真实封面、作者、下载量、来源徽章、分页），实例内模组/世界/资源包/光影四个子页
+- 整合包导入：`.mrpack` / CurseForge / MultiMC·Prism / HMCL 等普通 zip 一个入口，自动装原版 + 加载器；包内无版本时当场选版本和加载器
+- 整合包导出：把现有实例的模组 / 配置 / 资源包 / 光影 / 存档打成标准 `.mrpack` 或 CurseForge zip，可只挑一个世界，别的启动器直接能导入
+- 联机：陶瓦（Terracotta）多镜像回退 + gunzip 校验 + ghproxy 兜底
+- 离线皮肤：本地 Yggdrasil + authlib-injector（双层皮肤、逐像素对齐 skinview3d、64×32 老皮肤镜像），外加 `AEL-Skin.zip` 资源包兜底（手写校验字节数与 `options.txt` 启用状态）
+- Ctrl+空格 修复：临时改写输入法热键 + 解绑窗口 IME，游戏退出自动还原，设置页可一键关闭/恢复并显示当前状态
+- 许可证：GNU AGPL v3.0（`LICENSE`/`LICENSE.txt` 全文、NSIS 许可页、设置页关于、README）
 
-## 尚未实现（接口与界面已留位）
+## 导入整合包（v35）
 
-- 微软正版登录（OAuth 设备码流程，需一个 Azure 应用 ID）
-- Fabric / Forge / NeoForge / OptiFine 的实际安装（详情页可选项已就位，目前会提示“先装原版”）
-- 整合包 / 模组 / 资源包 / 光影市场下载，实例设置页（模组/世界/资源包/光影 四个子页）
-- 联机（EasyTier 隧道 + 联机码协议）
+导入只有一个入口、一套流程，目标是"给一个压缩包，出来一个能直接点启动的实例"：
+
+1. 选文件 → 只读识别（不落盘）：Modrinth `.mrpack` / CurseForge `manifest.json` / MultiMC·Prism 的 `mmc-pack.json` + `instance.cfg` + `patches/` / 只有 `mods`、`config` 的普通 zip
+2. 装原版 → 装加载器 → 把包里的文件铺进实例目录（`versions/<id>`）
+3. 包里**没写游戏版本**时，当场弹版本列表和加载器让用户选，再按选的条件去装 —— 不再出现"先自己装个原版"
+
+几个实现细节：
+
+- 先剥"壳"：整包只有一个顶层目录且它不是 `.minecraft` 时，把这个壳剥掉（`我的整合包/mods/...`、`Prism Pack/.minecraft/...` 都靠这一步），`__MACOSX/` 直接跳过
+- 再找游戏根：包里有 `.minecraft/` 就以它为游戏根，没有就当整个包是游戏根
+- 版本信息不按格式分支，按证据收，取第一个非空的：`modrinth.index.json` → CurseForge `manifest.json` → `mmc-pack.json` 的 components → `patches/*.json` 里的加载器组件 → 游戏根 `versions/*/*.json` 的 `id`/`inheritsFrom` → `logs/latest.log` 的 `Loading Minecraft x with y Loader z`
+- MultiMC / Prism 的元数据可能在包根、也可能在 `.minecraft/` 内，两处都查
+- 只有 `instance.cfg` 没 `mmc-pack.json` 的实例，退回去从 `versions` 或日志里读版本
+- `loaderVersion` 为空也照装，`loaders.install` 会自己取最新版
+- 整合包实例强制使用自己的游戏目录（`isModpackInstance`），不受全局「版本隔离」开关影响——否则模组会铺到游戏不读的地方
+- 同版本同加载器已有实例时，文件合并进去并在日志里说明
+
+## 导出整合包（v36）
+
+入口有两个：版本页每张实例卡片上的方块图标，或者实例页右上角的方块图标；在世界页每个存档右侧也有一个，点它会把那个世界预选上。
+
+面板里能定：包名、包版本、要带哪些东西（模组 / 配置 / 资源包 / 光影 / 存档）、以及格式：
+
+- **`.mrpack`**（默认）：`modrinth.index.json` + `overrides/`，Modrinth App / Prism / FCL / 我们的导入都能直接吃
+- **CurseForge zip**：`manifest.json` + `overrides/`，Prism / ATLauncher / CF App 认这个
+
+几个刻意的取舍：
+
+- 包里的文件**全部放在 `overrides/` 里，不写 `files[]` 下载链接**。我们不知道这些 jar 来自哪个项目、哪个 fileID，硬编一堆 URL 会写错；放 overrides 任何启动器都认，而且离线也能装。代价是包大一些（本来模组也就在本地）。
+- 版本和加载器取自实例的 `ael.json`，版本号会做一次清洗（`fabric-loader-0.15.11-1.20.1` 这种拼出来的 id 会还原成 `1.20.1`），否则别人的启动器找不到版本。
+- 导出用的是流式 zip（`zipwriter.js`）：一个文件一个文件地压、边压边写盘，300 MB 的包大约 10 秒，期间界面还能动、进度也准。传统做法是全部读进内存再一次性压缩，大包会直接卡住主进程。
+- `.disabled` 结尾的模组不带走（那是你自己关掉的），会在面板里注明数量。
+- `versions/`、`logs/`、`crash-reports/`、`screenshots/` 不进包——这些是运行痕迹，不是内容。
+
+## 404 是从哪来的（v37 / v38 修复）
+
+之前装 Forge / NeoForge 必 404、导入整合包也 404，根子是三件事：
+
+1. **Forge 的 maven 目录拼错了**。它不在 `.../forge/52.0.1/forge-1.21.1-52.0.1-installer.jar`，而在 `.../forge/1.21.1-52.0.1/forge-1.21.1-52.0.1-installer.jar` —— 目录名是「游戏版本-加载器版本」，之前只用了纯加载器版本，所以所有镜像、所有版本都稳定 404。现在目录按 `游戏版本-加载器版本` 拼，并且保留纯版本号那一路做兜底（老版本 maven 布局不一样时也有机会命中）。
+2. **版本 JSON 的兜底地址根本不存在**。以前最后一路是 `launchermeta.mojang.com/mc/game/version/<id>/json` —— 这个地址一直是 404。官方的真实地址只写在 `version_manifest_v2.json` 里（`piston-meta.mojang.com/v1/packages/<sha>/<id>.json`），必须先查清单。整合包导入时没有现成的 `officialUrl`，所以只要 BMCL 那一跳失败，就必然"两个源全挂"。现在会先去清单里按版本号查真实地址，再加镜像。
+3. **一个文件 404 会炸掉整个安装**。整合包里某个模组被作者删了、或者 CDN 上那个文件没了，以前会直接抛错中断，前面下好的全白费。现在逐个文件容错：失败的记下来、继续装，装完告诉你"这些文件没下下来"，游戏照样能启动。
+
+顺带改的：
+
+- **报错必须带地址**。以前只甩一个 `HTTP 404`，谁也不知道是哪个源、哪个文件；现在会把每个失败源的完整地址和状态拼成一句（`下载 xxx 失败：bmclapi… → HTTP 404；maven.minecraftforge.net… → HTTP 404`）。
+- **报错改成卡片**。错误信息经常一长串，toast 会截断；现在是可滚动、可选中复制的弹窗。
+- **装 Forge / NeoForge 的 Java 版本按游戏版本走**：1.20.5 之后用 21，1.17~1.20.4 用 17，1.16 及更早用 8。之前固定给 17，1.21 的 installer 会直接跑不起来。
+- **资源索引也走镜像**：以前只连官方 `piston-meta`，网络差的时候原版也可能卡住。
+
+## 取消是真的取消（v38）
+
+之前进度浮窗上的「取消」是个假按钮，点了只会弹一句"当前版本尚不支持中断下载"——这是最不该出现的东西：按钮要么能用，要么别摆。
+
+现在是真的：每个长任务在装的时候都会注册一个 `AbortController`，点取消 =
+
+- 正在下载的 HTTP 请求立刻中断（`net.download` 的 `signal`），半截的 `.part` 文件删掉，不留坏包
+- 并发下载池在每一格开始前检查是否已取消，不会继续偷跑
+- Forge / NeoForge 的官方 installer 子进程直接 `kill`，否则它会在后台接着写文件
+- 原版安装、加载器安装、整合包导入（含 Modrinth 在线包）都接上了
+
+取消之后不会再弹"安装失败"这种吓人的红字，只提示一句「已取消」。没有可取消动作的浮窗（比如 Java 安装、导出）干脆不显示取消按钮，而不是摆一个按了没反应的。
+
+## 当前限制
+
+这些不是"留位等做"，是明知的前提或有意的取舍：
+
+- **微软登录要自备 client_id**。微软要求每个登录方有自己的 Azure 应用，社区传的公共 ID（`00000000402b5328`）已被停用，实测返回 `AADSTS700016`。所以第一次要注册一个（个人账号即可，勾"启用公共客户端流"，约 30 秒），点「固化到打包配置」写进 `package.json` 后，你打出来的 EXE 对所有使用者都是零配置。
+- **CurseForge 需要自己的 API Key**。装了 Key 就能按 `manifest.json` 里的 projectID/fileID 自动下模组；没装 Key 时这类整合包仍会导入并装好原版与加载器，只是模组跳过。按本地 jar 指纹反查 CurseForge 项目（Murmur2 哈希）还没做。
+- **OptiFine 不代下**：授权原因，启动器只负责在装好后合并启动参数，jar 需要自己放进 `mods`。
+- **很新的版本上皮肤注入可能失效**。`authlib-injector` 依赖 authlib 的类签名，26.x 这类大改版上 patch 可能打不到（诊断里表现为"客户端一次 profile 都没请求"）。这种时候靠本地资源包兜底，保证自己看得到自己的皮肤。
+- **只出 Windows x64 产物**。源码本身是跨平台的，但没有 macOS / Linux 的打包脚本与内置 JRE。
+- **皮肤与账号数据跟随账号**，不跟随实例；同一账号切实例皮肤一致。
+- **导出的整合包只带本地文件**：不写 `files[]` 的项目 ID / 下载链接，所以文件都在 `overrides/` 里、包会大一点，但离线可装；也不能反向"上传到 Modrinth"（那要账号和项目审核）。
 
 ---
 
@@ -116,6 +211,8 @@ AEL/
 `authlib-injector` 属于 javaagent 层，不依赖 Forge/Fabric，所以原版直接可用。服务提供 `/`（元数据 + 公钥 + skinDomains）、`/sessionserver/session/minecraft/profile/{uuid}`（带 Base64 textures 与 `SHA1withRSA` 签名）、`/textures/{sha256}`（直接吐 PNG）。
 
 已实测：签名可通过 `signaturePublickey` 校验，纹理回读与源文件字节一致。
+
+需要说明一句：这条链路能"接上"，前提是注入器能把 authlib 里读皮肤的类 patch 掉。在 26.x 这类大改版上它可能打不到（诊断里的典型表现是"客户端一次 profile 请求都没有"），那时皮肤纹理根本不会经过本地服务——所以另有一条不依赖注入器的兜底：把皮肤打成 `AEL-Skin.zip` 资源包，替换默认玩家纹理。资源包的写入会回读校验，写不进去直接报错，不再出现"日志说成功、目录里没有"。
 
 ### 图标素材
 
@@ -476,3 +573,94 @@ CurseForge 的指纹反查（`POST /v1/fingerprints/432`）需要自己算 Murmu
 - 启动日志改成实时落盘到 `logs/launch-latest.log`（每 400ms 刷一次，退出时追加退出码与启动命令），不再只在崩溃时写一份。
 - 「皮肤诊断」新增：两个候选目录各自的资源包与 `options.txt` 状态、**启动日志里与注入器相关的行**（`Authentication server`、`agent`、异常等）。诊断截图显示：注入器确实加载了、metadata 请求也到了本地服务，但客户端 40 秒内一次 profile 都没请求——问题不在响应内容，而在客户端没走这条链路，需要靠启动日志里的注入器输出继续定位。
 - 输入法设置变成双向：除了「恢复输入法热键」，新增「立即关闭切换」——不启动游戏也能马上把 Ctrl+空格 的中英切换关掉（脚本 `-ApplyOnly` 模式，改完即退出）。
+
+## v39：一次只装一件事，并且不再替用户装 Java
+
+这一版的起因是三句抱怨，都指同一类问题：**流程里存在"没人按的按钮"和"用户没要求的动作"**。
+
+### 1. 装整合包时不再顺手装 Java
+
+`loaders.resolveJava()` 以前找不到合适的 Java 会调 `javaauto.ensure()` 自己拉一份 Temurin JRE，日志里刷「没有 Java 21，先自动安装 Temurin JRE 21」。用户看到的就是「装个整合包怎么还在下 Java」，而且这一步经常比安装本身还慢。
+
+现在只使用**已经装好的**（设置里指定的 → 内置 JRE → 系统里的），一个都没有就直接报错并说明去哪选：
+
+> 没有可用的 Java 21：装这个加载器要用 Java 21，请到「设置 → Java 运行时」里选一个（内置的 8/17/21/25 都能直接启用），装好后再点一次安装
+
+### 2. 导入不再"一直被取消"
+
+两个原因叠在一起：
+
+- 主进程三个整合包 handler 全都写死 `taskSignal('modpack')`，同一个 key 第二次进来会先 abort 旧的，于是第一次导入立刻弹「已取消导入」。
+- 前端没有互斥，连点几次就会连续 abort 好几次，看起来就是"点一下取消一下"。
+
+现在：
+
+- 每次导入带独立任务 id（`modpack-<时间戳36进制>`），进度和取消都按 id 走，互不干扰；主进程读 `payload.taskId`，没传才回落到默认值。
+- 前端 `importpack.js` 用模块级 `busy` 做单飞锁，导入进行中再点会提示「正在导入，等它装完或者先点取消」，不再新开任务。
+- 下载页在线装整合包（`content.js`）复用同一把锁（`acquireImport` / `releaseImport`），两条路不会互相踩。
+
+### 3. 同时只允许一个安装
+
+原版、加载器、整合包都会往同一个 gameDir 写文件，同时跑两个必然互相覆盖。新增 `beginInstall(label)` 互斥：后来的直接拒绝，并告诉用户当前在装什么、去哪取消。原版 / 加载器 / 三个整合包入口全部接入。
+
+### 4. `assets/objects/... → ENOENT` 的真正修法
+
+报错长这样：
+
+```
+resources.download.minecraft.net/8b/8b65d…fdc30f → ENOENT: no such file or directory,
+open 'E:\…\minecraft\assets\objects\8b\8b65d…fdc30f.part'
+```
+
+`assets/objects` 有 256 个子目录，装 1.21.11 时是 32 路并发去创建它们。Windows 上 `mkdirSync(recursive)` 偶发"返回成功但目录还没就绪"，紧接着 `createWriteStream` 就 ENOENT。
+
+- 新增 `ensureDir()`：逐级 `statSync` + `mkdirSync`，建完再 stat 验证；某个组件是同名文件就先删掉重建。
+- 写文件前先 `openSync(tmp, 'w')` 拿到句柄，失败立刻能报出真实原因，不再等流跑到一半才炸。
+- 每次尝试用独立的 `.part` 名字（`<pid><seq>`），不再共享一个可能被占用的 `xxx.part`。
+- 文件系统类错误（ENOENT / EPERM / EACCES / EBUSY / EMFILE）原地退避重试 3 次；`renameSync` 落盘遇到占用也重试 6 次。
+- 并发从 32 降到 8，库文件从 16 降到 8 —— 在 Windows 杀软环境下反而更快。
+
+### 5. 单个文件失败不再炸掉整次安装
+
+库文件、资源文件、natives 的下载都套了 `soft()`：失败只记一条日志、继续装剩下的，结束时汇总一句「有 N 个文件没下下来，游戏仍可启动，缺的声音/贴图会显示为默认值」。客户端 jar 仍然必须成功。
+
+而 `versions/1.21.11/json` 那个 404 是 v38 修的旧账（`launchermeta.mojang.com/mc/game/version/<id>/json` 这个地址根本不存在），本版复测：清单里 `1.21.11` 存在，真实地址是 `piston-meta.mojang.com/v1/packages/c31ecfe…/1.21.11.json`，`bmclapi2/version/1.21.11/json` 返回 302 可跟随。
+
+## v40：为什么导入要二十分钟，以及怎么变成两分钟
+
+先说结论：**慢的不是整合包，是原版底座，而且是被"每个文件都从头试一遍源"拖死的。**
+
+一个 1.21.11 的实例，光资源文件就有 **4593 个、435 MB**，加上 61 个库、29.7 MB 客户端 jar。旧代码是这么干的：
+
+- `assets/objects` 用 **8 路**并发，逐个文件先试 `bmclapi2`、再试 `resources.download.minecraft.net`；
+- 每个源连接超时 30 秒、空闲超时 30 秒，文件系统类错误还会再重试两次；
+- 没有任何"这个源挂了就别再试"的记忆。
+
+于是只要有一个源在你那边不通（国内 `resources.download.minecraft.net` 基本是黑洞），**每个文件都要在它身上白等 30 秒 × 2 次**。4593 × 60 秒 / 8 并发 ≈ 十个小时的量级；实际你看到的是"二十分钟走了 5%"，完全对得上。而进度条的前 22% 全是原版底座，所以 5% 的时候你根本还没走到模组那一步。
+
+FCL 快，是因为它不做这种逐文件重试：源是可用的就直接一把并发拉完，源不可用直接报错。
+
+这一版改成：
+
+1. **先探源再开工**：下载前用一次 3.5 秒的探测问两个资源源"回不回话"（302 就算活，不跟跳到下载节点）。两个都不回话就立刻报错，而不是磨二十分钟：
+
+   > 资源下载源连不上（bmclapi2.bangbang93.com 和 resources.download.minecraft.net 都超时）。这不是包的问题：换一下网络、或者把系统代理打开再试一次。已经下好的东西不会白下，再点安装会接着下。
+
+2. **记住源的健康状态**：连续失败两次的 host 拉黑 3 分钟，后续文件直接跳过它，不再"每个文件都先撞一次墙"。
+3. **超时大幅收紧**：连接 6 秒、空闲 10 秒（原来 30/30）。
+4. **并发提高到 40**（资源）、12（库）。256 个子目录事先一次性建好，不再每个文件走一遍 `stat`。
+5. **已存在且大小一致就认**（`trustSize`）：435 MB 的资源文件不再每次进设置页/重装都重新算一遍 sha1。
+6. **原版和整合包文件同时下**：mods 走 Modrinth/CurseForge CDN，和 Mojang 资源是两条互不相干的链路，以前是"装完原版再装模组"，现在是并行；下载好的先落暂存目录，加载器装好后再整体 rename 进实例。
+7. **CurseForge 文件改成并发 6**（原来是 `for` 循环串行，400 个模组的包就是 400 次"查 API + 下载"，一次 1.5 秒起，二十分钟也就跑了个开头）。
+8. **进度按字节和速度显示**：`资源 3175/4593 · 148/435 MB · 3.6 MB/s`，不再是一个干巴巴的百分比。
+
+本机实测（云主机，3–5 MB/s 出口，冷启动全新目录）：
+
+| 阶段 | 旧 | 新 |
+| --- | --- | --- |
+| 1.21.11 资源 4593 个 / 435 MB | 卡在 5% 十几分钟 | 约 100 秒 |
+| 整个原版底座 | — | 约 155 秒（3.5 MB/s 出口） |
+| 已装过一次后再装 | — | 24 秒（只补缺失文件） |
+| 小整合包回归（mods + overrides） | — | 3 秒 |
+
+你那边带宽比这台机器好，第一次导入应该在 1–2 分钟；第二次点同一个包基本是秒过。

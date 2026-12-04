@@ -83,6 +83,30 @@ export function modal({ title, text = '', input = null, buttons = [{ label: '取
   });
 }
 
+/**
+ * 报错卡片：错误信息经常一长串（多个下载源各自的状态码），
+ * toast 会截断，得有一块能滚动、能选中复制的区域。
+ */
+export function errorModal(title, message) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    root.classList.add('on');
+    const wrap = el(`<div class="modal err-modal">
+      <h3>${title}</h3>
+      <p>详细信息在下面，可以选中复制发给开发者。</p>
+      <pre class="err-detail"></pre>
+      <div class="modal-actions"></div>
+    </div>`);
+    wrap.querySelector('.err-detail').textContent = String(message || '未知错误');
+    const close = () => { root.classList.remove('on'); root.innerHTML = ''; resolve(); };
+    const mask = el('<div class="modal-mask"></div>');
+    mask.addEventListener('click', close);
+    wrap.querySelector('.modal-actions').appendChild(capsule({ label: '知道了', cls: 'sm selected', onClick: close }));
+    root.innerHTML = '';
+    root.append(mask, wrap);
+  });
+}
+
 /** 二次确认的危险操作 */
 export async function confirmDanger(title, text, okLabel = '确认删除') {
   const first = await modal({
@@ -363,7 +387,13 @@ function paintBall(p) {
   miniBall.style.background = `conic-gradient(#18191d ${pct}%, rgba(20,21,24,.16) ${pct}%)`;
 }
 
-export function taskFloat(title) {
+/**
+ * 右下角的进度浮窗。
+ * @param {string} title 标题
+ * @param {string} taskId 取消用的任务 id（和主进程 taskSignal 的 key 一致）；
+ *                        不传就没有取消按钮 —— 不要摆一个按了没反应的假按钮。
+ */
+export function taskFloat(title, taskId = '') {
   if (floatBox) floatBox.remove();
   if (miniBall) { miniBall.remove(); miniBall = null; }
   floatBox = document.createElement('div');
@@ -374,15 +404,25 @@ export function taskFloat(title) {
     <div class="tf-sub">准备中…</div>`;
   const actions = document.createElement('div');
   actions.style.cssText = 'display:flex;gap:8px;margin-top:12px;justify-content:flex-end';
-  actions.append(
-    capsule({ label: '隐藏', cls: 'sm', onClick: () => {
-      floatBox.style.display = 'none';
-      ensureBall();
-      const bar = floatBox.querySelector('.progress > i');
-      paintBall((parseFloat(bar?.style.width) || 0) / 100);
-    } }),
-    capsule({ label: '取消', cls: 'sm', onClick: () => toast('当前版本尚不支持中断下载') }),
-  );
+  const hideBtn = capsule({ label: '隐藏', cls: 'sm', onClick: () => {
+    floatBox.style.display = 'none';
+    ensureBall();
+    const bar = floatBox.querySelector('.progress > i');
+    paintBall((parseFloat(bar?.style.width) || 0) / 100);
+  } });
+  actions.append(hideBtn);
+  if (taskId) {
+    let asked = false;
+    const cancelBtn = capsule({ label: '取消', cls: 'sm', onClick: async () => {
+      if (asked) return;
+      asked = true;
+      cancelBtn.querySelector('span').textContent = '取消中…';
+      let ok = false;
+      try { ok = await window.ael.cancelTask(taskId); } catch {}
+      if (!ok) { asked = false; cancelBtn.querySelector('span').textContent = '取消'; toast('这个任务已经结束了'); }
+    } });
+    actions.append(cancelBtn);
+  }
   floatBox.appendChild(actions);
   document.body.appendChild(floatBox);
   return {

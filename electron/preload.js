@@ -59,8 +59,13 @@ const api = {
 
   // 整合包
   pickModpack: () => ipcRenderer.invoke('modpack:pick'),
+  analyzeModpack: (file) => ipcRenderer.invoke('modpack:analyze', file),
+  importModpack: (payload) => ipcRenderer.invoke('modpack:import', payload),
   installModpack: (payload) => ipcRenderer.invoke('modpack:install', payload),
   installModpackFromModrinth: (payload) => ipcRenderer.invoke('modpack:installFromModrinth', payload),
+  inspectExport: (instanceId) => ipcRenderer.invoke('modpack:exportInspect', instanceId),
+  exportPack: (payload) => ipcRenderer.invoke('modpack:export', payload),
+  cancelTask: (id) => ipcRenderer.invoke('task:cancel', id),
 
   // 联机（陶瓦）
   linkImportKernel: () => ipcRenderer.invoke('link:importKernel'),

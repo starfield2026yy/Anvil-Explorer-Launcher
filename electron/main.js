@@ -20,11 +20,13 @@ const javart = require('./core/javaruntime');
 const skinCore = require('./core/skin');
 const loaders = require('./core/loaders');
 const modpack = require('./core/modpack');
+const LOADER_LABEL = loaders.LOADER_LABEL;
 const auth = require('./core/auth');
 const terracotta = require('./core/terracotta');
 const jarmeta = require('./core/jarmeta');
 const inputFix = require('./core/input');
 const skinpack = require('./core/skinpack');
+const exportpack = require('./core/exportpack');
 
 const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
@@ -160,6 +162,15 @@ function instanceDir(id) {
   return path.join(gameDir(), 'versions', id || store.get('selectedInstance') || '');
 }
 
+/** 整合包导入出来的实例：永远用独立游戏目录，否则模组/配置会被写到游戏不会读的地方 */
+function isModpackInstance(id) {
+  if (!id) return false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(instanceDir(id), 'ael.json'), 'utf8'));
+    return !!meta.modpack;
+  } catch { return false; }
+}
+
 
 /** 市场下载记录：文件 → 项目封面/名称，jar 内没有图时用它（FCL 也是这么做的） */
 function marketMetaFile(instanceId) {
@@ -181,8 +192,9 @@ function forgetMarketMeta(instanceId, fileName) {
 function contentDir(instanceId) {
   const id = instanceId || store.get('selectedInstance');
   if (!id) throw new Error('先选一个实例，内容要装到具体实例里');
-  // 关掉版本隔离时游戏读的是全局 gameDir，内容也必须落在这里，否则装了不生效
-  return store.get('versionIsolation') ? instanceDir(id) : gameDir();
+  // 关掉版本隔离时游戏读的是全局 gameDir，内容也必须落在这里，否则装了不生效；
+  // 整合包实例例外——它启动时 gameDirectory 就是自己的目录
+  return (store.get('versionIsolation') || isModpackInstance(id)) ? instanceDir(id) : gameDir();
 }
 
 function offlineUuid(name) {
@@ -275,9 +287,48 @@ function normalizeSkinFile(acc) {
   return shrunk;
 }
 
+/* ---------------- 任务取消 ---------------- */
+
+// 每个长任务（装原版 / 装加载器 / 导入整合包 / 导出）都有自己的 AbortController，
+// 界面上点「取消」就是这个 map 里的 abort()：下载中的请求会立刻断，
+// Forge installer 那种子进程会被 kill 掉。
+const taskAborts = new Map();
+
+/**
+ * 安装互斥：原版、加载器、整合包三件事会往同一个 gameDir 里写文件，
+ * 同时跑两个会互相覆盖（表现就是报一堆看不懂的错）。
+ * 后来的直接拒绝，并告诉用户当前在装什么、怎么取消。
+ */
+let installing = null;
+function beginInstall(label) {
+  if (installing) throw new Error(`正在安装「${installing}」，等它装完再来（右下角进度浮窗里可以取消）`);
+  installing = label;
+  let released = false;
+  return () => { if (!released) { released = true; if (installing === label) installing = null; } };
+}
+
+function taskSignal(id) {
+  const key = String(id || 'task');
+  const old = taskAborts.get(key);
+  if (old) old.abort();
+  const ac = new AbortController();
+  taskAborts.set(key, ac);
+  return {
+    signal: ac.signal,
+    done: () => { if (taskAborts.get(key) === ac) taskAborts.delete(key); },
+  };
+}
+
 /* ---------------- IPC ---------------- */
 
 function registerIpc() {
+  ipcMain.handle('task:cancel', async (e, id) => {
+    const ac = taskAborts.get(String(id || ''));
+    if (!ac) return false;
+    ac.abort();
+    return true;
+  });
+
   // Java 探测要认得启动器自己的运行时目录（内置解压/自动安装都放这儿）
   javaUtil.setRuntimeRoots(() => [path.join(userRoot(), 'java')]);
   ipcMain.handle('app:bootstrap', async () => {
@@ -400,7 +451,11 @@ function registerIpc() {
     const { versionId, officialUrl, name } = payload;
     const report = (p, text) => { try { win.webContents.send('task:progress', { id: versionId, p, text }); } catch {} };
     const log = (t) => { try { win.webContents.send('task:log', { id: versionId, text: t }); } catch {} };
-    await installer.install({ id: versionId, officialUrl, dir: gameDir(), onProgress: report, onLog: log });
+    const t = taskSignal(payload.taskId || versionId);
+    const release = beginInstall(`原版 ${versionId}`);
+    try {
+      await installer.install({ id: versionId, officialUrl, dir: gameDir(), onProgress: report, onLog: log, signal: t.signal });
+    } finally { t.done(); release(); }
 
     const meta = {
       name: name || versionId,
@@ -703,10 +758,15 @@ function registerIpc() {
     const { kind, gameVersion, loaderVersion, name } = payload;
     const log = (t) => { try { win.webContents.send('task:log', { id: 'loader', text: t }); } catch {} };
     const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'loader', p, text }); } catch {} };
-    const res = await loaders.install({
-      kind, gameVersion, loaderVersion, dir: gameDir(), userRoot: userRoot(),
-      javaPath: store.get('javaPath'), onProgress: report, onLog: log,
-    });
+    const t = taskSignal(payload.taskId || 'loader');
+    const release = beginInstall(`${LOADER_LABEL[kind] || kind} ${gameVersion}`);
+    let res;
+    try {
+      res = await loaders.install({
+        kind, gameVersion, loaderVersion, dir: gameDir(), userRoot: userRoot(),
+        javaPath: store.get('javaPath'), onProgress: report, onLog: log, signal: t.signal,
+      });
+    } finally { t.done(); release(); }
     const meta = {
       name: name || res.id,
       version: gameVersion,
@@ -731,28 +791,93 @@ function registerIpc() {
     return { path: r.filePaths[0], name: path.basename(r.filePaths[0]).replace(/\.(mrpack|zip)$/i, '') };
   });
 
-  ipcMain.handle('modpack:install', async (e, { file, name }) => {
-    const log = (t) => { try { win.webContents.send('task:log', { id: 'modpack', text: t }); } catch {} };
-    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'modpack', p, text }); } catch {} };
-    const res = await modpack.install({ file, dir: gameDir(), instanceDir: instanceDir(), name, javaPath: store.get('javaPath'), onProgress: report, onLog: log, dlProgress: () => {} });
-    if (res.instanceId) {
-      const meta = {
-        name: name || res.instanceId,
-        version: res.gameVersion,
-        loader: res.loader,
-        loaderVersion: res.loaderVersion || '',
-        modpack: true,
-        createdAt: Date.now(),
-      };
-      fs.writeFileSync(path.join(gameDir(), 'versions', res.instanceId, 'ael.json'), JSON.stringify(meta, null, 2));
-      store.set('instances', readInstances().map((i) => i.id));
-      store.set('selectedInstance', res.instanceId);
-      return { id: res.instanceId, ...meta };
-    }
-    return res;
+  // 只读识别：不装，先告诉用户这是哪种包、要装哪个版本
+  ipcMain.handle('modpack:analyze', async (e, file) => {
+    if (!file || !fs.existsSync(file)) throw new Error('文件不在了：' + file);
+    return { file, size: fs.statSync(file).size, ...modpack.analyze(file) };
   });
 
-  ipcMain.handle('modpack:installFromModrinth', async (e, { projectId, versionId, gameVersion }) => {
+  // 导入即装：识别包里的 MC 版本与加载器，把原版和加载器一起装好
+  ipcMain.handle('modpack:import', async (e, { file, name, gameVersion, loader, loaderVersion, taskId }) => {
+    if (!file || !fs.existsSync(file)) throw new Error('文件不在了：' + file);
+    const id = 'modpack';
+    const log = (t) => { try { win.webContents.send('task:log', { id, text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'modpack', p, text }); } catch {} };
+    const info = modpack.analyze(file);
+    log(`识别为 ${info.kind}：${info.name} / 版本 ${info.gameVersion || '（包内没写）'} / 加载器 ${info.loader}${info.loaderVersion ? ' ' + info.loaderVersion : ''}`);
+    const t = taskSignal(taskId || 'modpack');
+    const release = beginInstall(`整合包 ${name || info.name || info.gameVersion}`);
+    let res;
+    try {
+      res = await modpack.installFromFile({
+        file,
+        dir: gameDir(),
+        name: name || info.name,
+        javaPath: store.get('javaPath'),
+        curseforgeKey: store.get('curseforgeKey') || '',
+        override: gameVersion ? { gameVersion, loader: loader || info.loader, loaderVersion: loaderVersion || '' } : null,
+        onProgress: report,
+        onLog: log,
+        signal: t.signal,
+      });
+    } finally { t.done(); release(); }
+    const meta = {
+      name: name || info.name || res.instanceId,
+      version: res.gameVersion,
+      loader: res.loader,
+      loaderVersion: res.loaderVersion || '',
+      modpack: true,
+      imported: true,
+      createdAt: Date.now(),
+    };
+    fs.writeFileSync(path.join(gameDir(), 'versions', res.instanceId, 'ael.json'), JSON.stringify(meta, null, 2));
+    const list = readInstances();
+    store.set('instances', list.map((i) => i.id));
+    store.set('selectedInstance', res.instanceId);
+    return { id: res.instanceId, ...meta, failed: res.failed || [] };
+  });
+
+  // 旧入口保留（下载页以外的调用点都走 import），行为与导入一致
+  ipcMain.handle('modpack:install', async (e, payload) => {
+    const { file, name, gameVersion, loader, loaderVersion, taskId } = payload || {};
+    if (!file || !fs.existsSync(file)) throw new Error('文件不在了：' + file);
+    const id = 'modpack';
+    const log = (t) => { try { win.webContents.send('task:log', { id, text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id, p, text }); } catch {} };
+    const info = modpack.analyze(file);
+    const t = taskSignal(taskId || 'modpack');
+    const release = beginInstall(`整合包 ${name || info.name || info.gameVersion}`);
+    let res;
+    try {
+      res = await modpack.installFromFile({
+        file,
+        dir: gameDir(),
+        name: name || info.name,
+        javaPath: store.get('javaPath'),
+        curseforgeKey: store.get('curseforgeKey') || '',
+        override: gameVersion ? { gameVersion, loader: loader || info.loader, loaderVersion: loaderVersion || '' } : null,
+        onProgress: report,
+        onLog: log,
+        signal: t.signal,
+      });
+    } finally { t.done(); release(); }
+    const meta = {
+      name: name || info.name || res.instanceId,
+      version: res.gameVersion,
+      loader: res.loader,
+      loaderVersion: res.loaderVersion || '',
+      modpack: true,
+      imported: true,
+      createdAt: Date.now(),
+    };
+    fs.writeFileSync(path.join(gameDir(), 'versions', res.instanceId, 'ael.json'), JSON.stringify(meta, null, 2));
+    const list = readInstances();
+    store.set('instances', list.map((i) => i.id));
+    store.set('selectedInstance', res.instanceId);
+    return { id: res.instanceId, ...meta, failed: res.failed || [] };
+  });
+
+  ipcMain.handle('modpack:installFromModrinth', async (e, { projectId, versionId, gameVersion, taskId }) => {
     const log = (t) => { try { win.webContents.send('task:log', { id: 'modpack', text: t }); } catch {} };
     const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'modpack', p, text }); } catch {} };
     const list = await modrinth.versions(projectId, { kind: 'modpack' });
@@ -764,12 +889,18 @@ function registerIpc() {
       timeout: 600000,
       onProgress: (p, _l, _t) => report(p * 0.15, '下载整合包'),
     });
-    const res = await modpack.install({
-      file: tmp, dir: gameDir(), instanceDir: instanceDir(), name: v.name || v.versionNumber,
-      javaPath: store.get('javaPath'),
-      onProgress: (p, t) => report(0.15 + p * 0.85, t),
-      onLog: log,
-    });
+    const t = taskSignal(taskId || 'modpack');
+    const release = beginInstall(`整合包 ${v.name || v.versionNumber}`);
+    let res;
+    try {
+      res = await modpack.install({
+        file: tmp, dir: gameDir(), instanceDir: instanceDir(), name: v.name || v.versionNumber,
+        javaPath: store.get('javaPath'),
+        onProgress: (p, x) => report(0.15 + p * 0.85, x),
+        onLog: log,
+        signal: t.signal,
+      });
+    } finally { t.done(); release(); }
     if (res.instanceId) {
       let icon = '';
       try {
@@ -796,10 +927,61 @@ function registerIpc() {
       fs.writeFileSync(path.join(gameDir(), 'versions', res.instanceId, 'ael.json'), JSON.stringify(meta, null, 2));
       store.set('instances', readInstances().map((i) => i.id));
       store.set('selectedInstance', res.instanceId);
-      return { id: res.instanceId, ...meta };
+      return { id: res.instanceId, ...meta, failed: res.failed || [] };
     }
     return res;
   });
+
+  /* ---------------- 导出整合包 ---------------- */
+
+  // 盘点实例里能导出的东西（模组数、世界列表、各自多大）
+  ipcMain.handle('modpack:exportInspect', async (e, instanceId) => {
+    const id = instanceId || store.get('selectedInstance');
+    const inst = readInstances().find((x) => x.id === id) || {};
+    const info = exportpack.inspect(contentDir(id));
+    return { instanceId: id, name: inst.name || id, gameVersion: inst.version || '', loader: inst.loader || 'vanilla', loaderVersion: inst.loaderVersion || '', ...info };
+  });
+
+  // 导出：mrpack（默认）或 CurseForge zip，只打文件、不写下载链接
+  ipcMain.handle('modpack:export', async (e, payload = {}) => {
+    const id = payload.instanceId || store.get('selectedInstance');
+    const inst = readInstances().find((x) => x.id === id) || {};
+    const format = payload.format === 'curseforge' ? 'curseforge' : 'mrpack';
+    const packName = payload.name || inst.name || id;
+    const packVersion = payload.packVersion || '1.0.0';
+    const defName = exportpack.defaultFileName(packName, packVersion, format);
+
+    let outFile = payload.outFile;
+    if (!outFile) {
+      const r = await dialog.showSaveDialog(win, {
+        title: '导出整合包',
+        defaultPath: path.join(app.getPath('documents'), defName),
+        filters: [{ name: format === 'mrpack' ? 'Modrinth 整合包' : 'CurseForge 整合包', extensions: [format === 'mrpack' ? 'mrpack' : 'zip'] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      outFile = r.filePath;
+    }
+
+    const log = (t) => { try { win.webContents.send('task:log', { id: 'modpack', text: t }); } catch {} };
+    const report = (p, text) => { try { win.webContents.send('task:progress', { id: 'modpack', p, text }); } catch {} };
+
+    const res = await exportpack.exportPack({
+      root: contentDir(id),
+      name: packName,
+      packVersion,
+      gameVersion: payload.gameVersion || inst.version || '',
+      loader: payload.loader || inst.loader || 'vanilla',
+      loaderVersion: payload.loaderVersion || inst.loaderVersion || '',
+      format,
+      outFile,
+      include: payload.include || {},
+      onProgress: report,
+      onLog: log,
+    });
+    try { shell.showItemInFolder(outFile); } catch {}
+    return res;
+  });
+
 
   /* ---------------- 陶瓦联机 ---------------- */
 
@@ -1267,7 +1449,7 @@ function registerIpc() {
       const res = await launcher.launch({
         id,
         dir: gameDir(),
-        gameDirectory: store.get('versionIsolation') ? instanceDir(id) : gameDir(),
+        gameDirectory: (store.get('versionIsolation') || isModpackInstance(id)) ? instanceDir(id) : gameDir(),
         javaPath: meta.javaPath || store.get('javaPath'),
         maxMemory: store.get('maxMemory'),
         account: {

@@ -15,6 +15,7 @@
     "dist:setup": "electron-builder --win nsis --x64"
   },
   "build": {
+    "copyright": "Copyright © 2026 STARFIELD STUDIO",
     "appId": "cn.ael.launcher",
     "productName": "Anvil Explorer Launcher",
     "directories": {

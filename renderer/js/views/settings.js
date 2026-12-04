@@ -417,6 +417,7 @@ export function renderSettings(data, ctx) {
       <div class="sr-main">
         <div class="sr-title">关于</div>
         <div class="sr-sub">Anvil Explorer Launcher${appVersion ? ' ' + appVersion : ''} · GNU AGPL v3.0</div>
+        <div class="sr-sub" style="margin-top:4px">© 2026 STARFIELD STUDIO</div>
         <div class="sr-sub" style="margin-top:6px">本项目以 AGPL-3.0 发布，许可证全文随程序附带（LICENSE 文件），源码随程序提供。AGPL 第 13 条：把它作为网络服务提供时，服务使用者有权获取对应源码。</div>
         <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
       </div>`;

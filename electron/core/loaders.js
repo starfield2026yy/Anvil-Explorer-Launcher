@@ -4,7 +4,6 @@ const path = require('path');
 const net = require('./net');
 const installer = require('./install');
 const javaUtil = require('./java');
-const javaauto = require('./javaauto');
 
 const FABRIC = 'https://meta.fabricmc.net/v2';
 const QUILT = 'https://meta.quiltmc.org/v3';
@@ -30,7 +29,7 @@ async function writeMerged(dir, id) {
 
 /** Fabric / Quilt：拉官方 profile，补一份父版本的 jar */
 async function installMetaLoader(o) {
-  const { kind, gameVersion, loaderVersion, dir, onProgress = () => {}, onLog = () => {} } = o;
+  const { kind, gameVersion, loaderVersion, dir, onProgress = () => {}, onLog = () => {}, signal = null } = o;
   const base = kind === 'quilt' ? QUILT : FABRIC;
   onLog(`正在查询 ${LOADER_LABEL[kind]} ${loaderVersion || '最新版'} / ${gameVersion}`);
 
@@ -51,7 +50,7 @@ async function installMetaLoader(o) {
 
   onLog(`正在准备 ${gameVersion} 的依赖库`);
   // 父版本必须已安装（原版），否则加载器启动时没有 Minecraft 本体
-  await installer.install({ id: gameVersion, dir, onProgress: (p, t) => onProgress(p * 0.9, t), onLog });
+  await installer.install({ id: gameVersion, dir, onProgress: (p, t) => onProgress(p * 0.9, t), onLog, signal });
 
   // 沿用父版本 jar，作为这个加载器实例自己的 jar
   const parentJar = path.join(dir, 'versions', gameVersion, `${gameVersion}.jar`);
@@ -95,24 +94,40 @@ function javaExe(configured) {
   return null;
 }
 
-async function resolveJava(configured, major = 17, o = {}) {
+/**
+ * 装加载器要用的 Java。
+ *
+ * 这里**不再偷偷下载 JRE**：以前找不到 Java 就自己拉一份 Temurin，
+ * 用户看到的现象是"装个整合包怎么还在下 Java"，而且这一步经常比安装本身还慢。
+ * 现在只用已经装好的（设置里指定的、内置的、系统里的），一个都没有就直接报错，
+ * 让用户去设置页选一个 —— 意图明确，也不会打乱他正在做的事。
+ */
+async function resolveJava(configured, major = 17) {
   const picked = javaExe(configured);
   if (picked) return picked;
   const list = await javaUtil.detect();
-  const fit = list.find((j) => j.major === major) || list.find((j) => j.major >= major) || list[0];
-  if (fit) return fit.path;
-  // 和 FCL 一样：装加载器要 Java 时自己装一份，不逼用户先配环境
-  if (!o.userRoot) throw new Error(`安装 Forge 需要 Java ${major}，请在设置里指定 Java 路径`);
-  o.onLog && o.onLog(`没有 Java ${major}，先自动安装 Temurin JRE ${major}`);
-  const bin = await javaauto.ensure({
-    userRoot: o.userRoot, major, detected: list,
-    onProgress: o.onProgress || (() => {}), onLog: o.onLog || (() => {}),
-  });
-  if (!bin) throw new Error(`自动安装 Java ${major} 失败`);
-  return bin;
+  const exact = list.find((j) => j.major === major);
+  if (exact) return exact.path;
+  const newer = list.find((j) => j.major > major);
+  if (newer) return newer.path;
+  const any = list.find((j) => j.major >= 8);
+  if (any) return any.path;
+  throw new Error(`没有可用的 Java ${major}：装这个加载器要用 Java ${major}，请到「设置 → Java 运行时」里选一个（内置的 8/17/21/25 都能直接启用），装好后再点一次安装`);
 }
 
-function runInstaller(javaPath, installerJar, gameDir, onLog) {
+/** 装 Forge / NeoForge 该用哪个 Java：1.20.5 之后是 21，1.17~1.20.4 是 17，1.16 及更早是 8 */
+function javaMajorFor(gameVersion) {
+  const m = String(gameVersion || '').match(/^1\.(\d+)(?:\.(\d+))?/);
+  if (!m) return 21;
+  const minor = Number(m[1]);
+  const patch = Number(m[2] || 0);
+  if (minor >= 21) return 21;
+  if (minor === 20) return patch >= 5 ? 21 : 17;
+  if (minor >= 17) return 17;
+  return 8;
+}
+
+function runInstaller(javaPath, installerJar, gameDir, onLog, signal) {
   return new Promise((resolve, reject) => {
     const { spawn } = require('child_process');
     onLog('正在运行 Forge installer（第一次安装会比较久）');
@@ -120,6 +135,11 @@ function runInstaller(javaPath, installerJar, gameDir, onLog) {
       cwd: path.dirname(installerJar),
       windowsHide: true,
     });
+    // 取消时把安装器进程一起收掉，否则它会在后台继续写文件
+    if (signal) {
+      if (signal.aborted) { try { child.kill(); } catch {} }
+      else signal.addEventListener('abort', () => { try { child.kill(); } catch {} }, { once: true });
+    }
     let out = '';
     const timer = setTimeout(() => {
       try { child.kill(); } catch {}
@@ -130,6 +150,7 @@ function runInstaller(javaPath, installerJar, gameDir, onLog) {
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer);
+      if (signal && signal.aborted) return reject(new Error('已取消'));
       if (code === 0) resolve(out);
       else reject(new Error(`安装器退出码 ${code}，日志：${out.slice(-400)}`));
     });
@@ -138,7 +159,7 @@ function runInstaller(javaPath, installerJar, gameDir, onLog) {
 
 /** Forge / NeoForge：下 installer jar，交给官方安装器 */
 async function installForge(o) {
-  const { kind, gameVersion, loaderVersion, dir, javaPath, onProgress = () => {}, onLog = () => {} } = o;
+  const { kind, gameVersion, loaderVersion, dir, javaPath, onProgress = () => {}, onLog = () => {}, signal = null } = o;
   const maven = kind === 'neoforge' ? NEOFORGE_MAVEN : FORGE_MAVEN;
   const mavenPath = kind === 'neoforge' ? 'net/neoforged/neoforge' : 'net/minecraftforge/forge';
   onLog(`正在查询 ${LOADER_LABEL[kind]} / ${gameVersion} 的版本列表`);
@@ -155,31 +176,36 @@ async function installForge(o) {
 
   const full = kind === 'neoforge' ? `neoforge-${ver}` : `${gameVersion}-${ver}`;
   const jarName = kind === 'neoforge' ? `neoforge-${ver}-installer.jar` : `forge-${full}-installer.jar`;
-  const jarPath = `${maven}/${mavenPath}/${ver}/${jarName}`;
-  const mirrorPath = `${BMCL_MAVEN}/${mavenPath}/${ver}/${jarName}`;
-  // 部分镜像会 404，给几个备选：不同镜像前缀 + 官方 maven
-  const altMirrors = [
-    `https://bmclapi2.bangbang93.com/maven/${mavenPath}/${ver}/${jarName}`,
-    `https://download.mcbbs.net/maven/${mavenPath}/${ver}/${jarName}`,
-  ];
+  // Forge 的 maven 目录名是「游戏版本-加载器版本」（1.21.1-52.0.1），
+  // 只用 52.0.1 拼会 404 —— 这是之前所有 Forge 安装都报 HTTP 404 的根因。
+  const dirs = kind === 'forge' ? [`${gameVersion}-${ver}`, ver] : [ver];
+  const urls = [];
+  for (const d of dirs) {
+    const rel = `${mavenPath}/${d}/${jarName}`;
+    urls.push(
+      `${BMCL_MAVEN}/${rel}`,
+      `https://download.mcbbs.net/maven/${rel}`,
+      `${maven}/${rel}`,
+    );
+  }
   const cacheDir = path.join(dir, '_installers');
   fs.mkdirSync(cacheDir, { recursive: true });
   const dest = path.join(cacheDir, jarName);
 
   onLog(`正在下载 ${jarName}`);
   try {
-    await net.download([mirrorPath, ...altMirrors, jarPath], dest, { timeout: 300000 });
+    await net.download(urls, dest, { timeout: 300000, minSize: 50000, signal });
   } catch (err) {
-    throw new Error(`下载 ${jarName} 失败（${err.message}）。这个版本可能在镜像上还没有，换一个版本或直接用官方安装包。`);
+    throw new Error(`下载 ${jarName} 失败：${err.message}\n先确认这个加载器版本在 maven 上确实存在，或者换个网络再试。`);
   }
   onProgress(0.25, '安装器已下载');
 
   // 原版底座先装好，installer 只需要补 forge 自己的库
-  await installer.install({ id: gameVersion, dir, onProgress: (p, t) => onProgress(0.25 + p * 0.35, t), onLog });
+  await installer.install({ id: gameVersion, dir, onProgress: (p, t) => onProgress(0.25 + p * 0.35, t), onLog, signal });
 
-  const java = await resolveJava(javaPath, kind === 'neoforge' ? 21 : 17, { userRoot: o.userRoot, onProgress, onLog });
+  const java = await resolveJava(javaPath, javaMajorFor(gameVersion));
   onLog(`使用 Java：${java}`);
-  await runInstaller(java, dest, dir, onLog);
+  await runInstaller(java, dest, dir, onLog, signal);
   onProgress(0.9, '安装器完成，正在整理版本信息');
 
   const id = kind === 'neoforge' ? `neoforge-${ver}` : `${gameVersion}-forge-${ver}`;

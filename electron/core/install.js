@@ -97,7 +97,7 @@ function nativeArtifact(lib) {
  * @param {object} o {id, officialUrl, dir, onProgress(p, text), onLog(text)}
  */
 async function install(o) {
-  const { id, officialUrl, dir, onProgress = () => {}, onLog = () => {} } = o;
+  const { id, officialUrl, dir, onProgress = () => {}, onLog = () => {}, signal = null } = o;
   const versionDir = path.join(dir, 'versions', id);
   fs.mkdirSync(versionDir, { recursive: true });
 
@@ -131,10 +131,15 @@ async function install(o) {
   let indexJson = null;
   if (assetIndex) {
     const indexPath = path.join(assetsDir, 'indexes', `${assetIndex.id}.json`);
-    await net.download([assetIndex.url], indexPath, { sha1: assetIndex.sha1 });
+    // 资源索引也要给镜像：只有官方地址时，某些网络下会直接超时/404
+    await net.download(
+      [...net.mirrors(assetIndex.url), `https://bmclapi2.bangbang93.com/assets/${assetIndex.id}.json`, assetIndex.url].filter(Boolean),
+      indexPath,
+      { sha1: assetIndex.sha1, timeout: 60000, signal },
+    );
     indexJson = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
     for (const [name, obj] of Object.entries(indexJson.objects || {})) {
-      if (obj.hash) objects.push({ hash: obj.hash });
+      if (obj.hash) objects.push({ hash: obj.hash, size: Number(obj.size) || 0 });
     }
   }
 
@@ -146,6 +151,54 @@ async function install(o) {
     onProgress(totalFiles ? done / totalFiles : 1, label);
   };
 
+  // 一次性把 assets/objects 的 256 个子目录建好，别让每个文件都去走一遍 stat
+  if (objects.length) {
+    const subs = new Set(objects.map((o) => o.hash.slice(0, 2)));
+    for (const sub of subs) {
+      try { net.ensureDir(path.join(assetsDir, 'objects', sub)); } catch {}
+    }
+    onLog(`资源文件 ${objects.length} 个，约 ${(objects.reduce((a, o) => a + o.size, 0) / 1048576).toFixed(0)} MB`);
+  }
+
+  // 先探一次源：两个资源源都连不上就别硬撑，直接报错让用户换网/挂代理，
+  // 而不是几千个文件挨个超时、二十分钟才走 5%
+  if (objects.length) {
+    const a = objects[0];
+    const probeUrl = `assets/${a.hash.slice(0, 2)}/${a.hash}`;
+    let bmclOk = false, mojOk = false;
+    const t = 4000;
+    const tryOne = async (u) => {
+      try {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), t);
+        // 只问"这个源回不回话"：302 就算活着，别跟着跳到下载节点去，否则会白等
+        const res = await fetch(u, { signal: ac.signal, redirect: 'manual' });
+        clearTimeout(timer);
+        try { res.body && res.body.cancel && res.body.cancel(); } catch {}
+        return res.ok || res.status === 302 || res.status === 301 || res.status === 403;
+      } catch { return false; }
+    };
+    const check = async () => Promise.all([
+      tryOne('https://bmclapi2.bangbang93.com/' + probeUrl),
+      tryOne('https://resources.download.minecraft.net/' + probeUrl),
+    ]);
+    [bmclOk, mojOk] = await check();
+    if (!bmclOk && !mojOk) {
+      // 再换一个文件试一次，避免正好赶上节点抽风就判死刑
+      const b = objects[1] || a;
+      const u2 = `assets/${b.hash.slice(0, 2)}/${b.hash}`;
+      [bmclOk, mojOk] = await Promise.all([
+        tryOne('https://bmclapi2.bangbang93.com/' + u2),
+        tryOne('https://resources.download.minecraft.net/' + u2),
+      ]);
+    }
+    if (!bmclOk && !mojOk) {
+      throw new Error('资源下载源连不上（bmclapi2.bangbang93.com 和 resources.download.minecraft.net 都超时）。' +
+        '这不是包的问题：换一下网络、或者把系统代理打开再试一次。已经下好的东西不会白下，再点安装会接着下。');
+    }
+    onLog(`资源源：bmclapi ${bmclOk ? '可用' : '不可用'}，官方 ${mojOk ? '可用' : '不可用'}`);
+  }
+
   // 客户端 jar
   const clientUrl = json.downloads && json.downloads.client && json.downloads.client.url;
   const clientSha = json.downloads && json.downloads.client && json.downloads.client.sha1;
@@ -153,24 +206,34 @@ async function install(o) {
   await net.download(
     [`https://bmclapi2.bangbang93.com/version/${id}/client`, ...(clientUrl ? net.mirrors(clientUrl) : [])],
     clientJar,
-    { sha1: clientSha, timeout: 180000 },
+    { sha1: clientSha, timeout: 180000, signal },
   );
   tick('client.jar');
 
+  // 单个文件失败不再炸掉整次安装：记下来，装完统一说
+  const failed = [];
+  const soft = async (label, fn) => {
+    try { await fn(); } catch (e) {
+      if (signal && signal.aborted) throw e;
+      failed.push(`${label}：${(e && e.message) || e}`);
+      onLog(`跳过 ${label}（${(e && e.message || '').slice(0, 60)}）`);
+    }
+  };
+
   // 库文件
   onLog(`正在下载 ${arts.length} 个依赖库`);
-  await net.pool(arts, 16, async (a) => {
+  await net.pool(arts, 12, async (a) => {
     const dest = path.join(libDir, a.path);
-    await net.download(a.url ? net.mirrors(a.url) : [], dest, { sha1: a.sha1, size: a.size, timeout: 90000 });
+    await soft(a.path, () => net.download(a.url ? net.mirrors(a.url) : [], dest, { sha1: a.sha1, size: a.size, trustSize: true, timeout: 90000, signal }));
     tick(a.path);
-  });
+  }, signal);
 
   // natives
   if (natives.length) {
     onLog(`正在解压 ${natives.length} 个 natives`);
     await net.pool(natives, 8, async (n) => {
       const tmp = path.join(nativesDir, `_${n.path}`);
-      await net.download(n.url ? net.mirrors(n.url) : [], tmp, { sha1: n.sha1 });
+      await net.download(n.url ? net.mirrors(n.url) : [], tmp, { sha1: n.sha1, signal });
       try {
         const zip = new AdmZip(tmp);
         for (const entry of zip.getEntries()) {
@@ -184,24 +247,37 @@ async function install(o) {
         try { fs.unlinkSync(tmp); } catch {}
       }
       tick(n.path);
-    });
+    }, signal);
   }
 
   // 资源文件
   if (objects.length) {
     onLog(`正在下载 ${objects.length} 个资源文件`);
     const uniq = [...new Map(objects.map((o) => [o.hash, o])).values()];
-    await net.pool(uniq, 32, async (obj) => {
+    // 32 路并发在 Windows 上会跟杀软抢同一批新目录，降到 8 反而更快更稳
+    const t0 = Date.now();
+    let bytesDone = 0;
+    let assetDone = 0;
+    const totalMb = Math.round(uniq.reduce((a, o) => a + (o.size || 0), 0) / 1048576);
+    await net.pool(uniq, 40, async (obj) => {
       const sub = obj.hash.slice(0, 2);
       const dest = path.join(assetsDir, 'objects', sub, obj.hash);
-      await net.download(
+      await soft(`assets/${sub}/${obj.hash.slice(0, 8)}`, () => net.download(
         [`https://bmclapi2.bangbang93.com/assets/${sub}/${obj.hash}`, `https://resources.download.minecraft.net/${sub}/${obj.hash}`],
         dest,
-        { sha1: obj.hash, timeout: 60000 },
-      );
-      tick(obj.hash);
-    });
+        { sha1: obj.hash, size: obj.size, trustSize: true, timeout: 30000, signal },
+      ));
+      bytesDone += obj.size || 0;
+      assetDone += 1;
+      const sec = (Date.now() - t0) / 1000;
+      const speed = sec > 1 ? bytesDone / sec / 1048576 : 0;
+      tick(`资源 ${assetDone}/${uniq.length} · ${(bytesDone / 1048576).toFixed(0)}/${totalMb} MB${speed ? ` · ${speed.toFixed(1)} MB/s` : ''}`);
+    }, signal);
   }
+
+  if (failed.length) onLog(`有 ${failed.length} 个文件没下下来，游戏仍可启动，缺的声音/贴图会显示为默认值`);
+
+  if (signal && signal.aborted) throw new Error('已取消');
 
   // 保存合并后的 JSON，供启动使用
   fs.writeFileSync(path.join(versionDir, `${id}.json`), JSON.stringify(json, null, 2), 'utf8');

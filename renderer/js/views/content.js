@@ -1,5 +1,6 @@
 // 内容市场：模组 / 资源包 / 光影（数据来自 Modrinth）
 import { state, refresh } from '../app.js';
+import { acquireImport, releaseImport } from '../importpack.js';
 import { capsule, icon, toast, emptyState, loadingState, iconButton, panel, pickList, ensureJavaPrompt, taskFloat } from '../ui.js';
 
 const W = window.ael;
@@ -382,12 +383,14 @@ export function renderContent(kind, ctx) {
                 return;
               }
             }
+            const taskId = kind === 'modpack' ? acquireImport() : '';
+            if (kind === 'modpack' && !taskId) { toast('正在装另一个整合包，等它完成或先取消', 3000); return; }
             btn.querySelector('span').textContent = '下载中';
-            const task = taskFloat(`安装 ${project.title || v.fileName || ''}`);
+            const task = taskFloat(`安装 ${project.title || v.fileName || ''}`, taskId || '');
             try {
               if (kind === 'modpack') {
                 await ensureJavaPrompt({ gameVersion });
-                await W.installModpackFromModrinth({ projectId: project.id || project.slug, versionId: v.id, gameVersion });
+                await W.installModpackFromModrinth({ projectId: project.id || project.slug, versionId: v.id, gameVersion, taskId });
                 await refresh('instances');
               } else if (isCF) {
                 await W.installContentCF({ version: v, kind, instanceId });
@@ -395,7 +398,7 @@ export function renderContent(kind, ctx) {
                 await W.installContent({ kind, projectId: project.id || project.slug, versionId: v.id, instanceId });
               }
               task.update(1, '安装完成');
-            } finally { task.done(); }
+            } finally { task.done(); if (taskId) releaseImport(taskId); }
             toast(`已安装 ${v.fileName || v.versionNumber}`);
             btn.querySelector('span').textContent = '已安装';
           } catch (e) {

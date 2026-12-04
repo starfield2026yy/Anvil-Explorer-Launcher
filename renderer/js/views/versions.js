@@ -2,6 +2,8 @@
 import { state, refresh, navigate } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, confirmDanger, emptyState } from '../ui.js';
 import { typeBlock } from '../icons.js';
+import { importPackFlow } from '../importpack.js';
+import { exportPackFlow } from '../exportpack.js';
 
 const W = window.ael;
 
@@ -66,6 +68,10 @@ export function renderVersions(data, ctx) {
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;gap:6px';
     actions.append(
+      iconButton('box', (e) => {
+        e.stopPropagation();
+        exportPackFlow(inst.id);
+      }, '导出整合包', 'capsule sm icon-only'),
       iconButton('gear', (e) => {
         e.stopPropagation();
         navigate('instance', inst.id);
@@ -104,6 +110,12 @@ export function renderVersions(data, ctx) {
     }
     for (const inst of items) listBox.appendChild(buildCard(inst));
   }
+
+  // 导入整合包：走统一的导入流程（认版本 → 必要时补选 → 装原版 + 加载器 + 铺文件）
+  const importBtn = capsule({
+    label: '导入整合包', icon: 'download', cls: 'sm', onClick: () => { importPackFlow(); },
+  });
+  bar.appendChild(importBtn);
 
   buildFilters();
   fill();

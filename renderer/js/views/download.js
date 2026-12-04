@@ -3,7 +3,7 @@ import { state, refresh, navigate } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, pickList, emptyState, loadingState } from '../ui.js';
 import { blockImg, loaderBlock } from '../icons.js';
 import { renderContent } from './content.js';
-import { ensureJavaPrompt, taskFloat } from '../ui.js';
+import { ensureJavaPrompt, taskFloat, errorModal } from '../ui.js';
 import { renderModpack } from './modpack.js';
 
 const W = window.ael;
@@ -179,7 +179,11 @@ export function renderDownload(data, ctx) {
         const versionId = v.id;
         const name = input.value.trim() || versionId;
         const loader = Object.entries(chosen).find(([, ver]) => ver);
-        const task = taskFloat(`安装 ${versionId}${loader ? ' · ' + LOADERS.find((l) => l.id === loader[0]).label : ''}`);
+        // 装原版时任务 id 是版本号，装加载器时是 'loader'（和主进程上报进度的 id 一致）
+        const task = taskFloat(
+          `安装 ${versionId}${loader ? ' · ' + LOADERS.find((l) => l.id === loader[0]).label : ''}`,
+          loader ? 'loader' : versionId,
+        );
         try {
           await ensureJavaPrompt({ gameVersion: versionId });
           if (loader) {
@@ -196,7 +200,9 @@ export function renderDownload(data, ctx) {
           toast('安装完成');
         } catch (e) {
           task.done();
-          toast('安装失败：' + e.message);
+          const msg = e.message || String(e);
+          if (/已取消/.test(msg)) { toast('已取消安装'); return; }
+          await errorModal('安装失败', msg);
         }
       },
     });

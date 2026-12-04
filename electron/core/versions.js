@@ -48,13 +48,37 @@ async function list({ force = false } = {}) {
   return m.versions.map((v) => ({ ...v, april: isAprilFools(v.id) }));
 }
 
+/**
+ * 版本 JSON 的地址。
+ *
+ * 之前这里用 `launchermeta.mojang.com/mc/game/version/<id>/json` 兜底 —— 这个地址
+ * 根本不存在（一直是 404）。官方的真实地址只写在 version_manifest_v2.json 里，
+ * 形如 piston-meta.mojang.com/v1/packages/<sha>/<id>.json，必须先去清单里查。
+ * 整合包导入时没有 officialUrl，就只能靠查清单，所以以前必挂。
+ */
+let urlCache = new Map();
+
+async function officialUrlOf(id) {
+  if (urlCache.has(id)) return urlCache.get(id);
+  try {
+    const m = await manifest();
+    const v = m.versions.find((x) => x.id === id);
+    if (v && v.url) {
+      urlCache.set(id, v.url);
+      return v.url;
+    }
+  } catch {}
+  return null;
+}
+
 async function versionJson(id, officialUrl) {
+  const url = officialUrl || (await officialUrlOf(id));
   const candidates = [
     `https://bmclapi2.bangbang93.com/version/${id}/json`,
-    ...(officialUrl ? [officialUrl] : []),
-    `https://launchermeta.mojang.com/mc/game/version/${id}/json`,
+    ...(url ? [url] : []),
+    ...(url ? net.mirrors(url) : []),
   ];
-  return net.fetchJson(candidates);
+  return net.fetchJson([...new Set(candidates)]);
 }
 
 module.exports = { list, manifest, versionJson };
