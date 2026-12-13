@@ -1,9 +1,12 @@
 // 内容市场：模组 / 资源包 / 光影（数据来自 Modrinth）
-import { state, refresh } from '../app.js';
+import { state, refresh, navigate } from '../app.js';
 import { acquireImport, releaseImport } from '../importpack.js';
 import { capsule, icon, toast, emptyState, loadingState, iconButton, panel, pickList, ensureJavaPrompt, taskFloat } from '../ui.js';
 
 const W = window.ael;
+
+// 记住用户在下载页选的筛选条件（null = 跟随当前实例）
+let filterOverride = null;
 
 const KIND_TITLE = {
   mod: '模组',
@@ -132,8 +135,16 @@ export function renderContent(kind, ctx) {
 
   const inst = currentInstance();
   const instanceId = inst ? inst.id : '';
-  const gameVersion = inst ? inst.version : '';
-  const loader = inst && inst.loader !== 'vanilla' ? inst.loader : '';
+  // 筛选条件放进模块变量：模组 / 资源包 / 光影 是同一个视图反复挂载的，
+  // 以前切个 tab 就退回默认实例的版本
+  const saved = filterOverride || {
+    curInstId: inst ? inst.id : '',
+    gameVersion: inst ? inst.version : '',
+    loader: inst && inst.loader !== 'vanilla' ? inst.loader : '',
+  };
+  let gameVersion = saved.gameVersion;
+  let loader = saved.loader;
+  let curInstId = saved.curInstId;
 
   /* ---------- 搜索条 ---------- */
   const bar = panel('filter-bar');
@@ -148,7 +159,7 @@ export function renderContent(kind, ctx) {
     const pick = await pickList('下载源', [
       { label: 'Modrinth', desc: '开源、不需要 Key，更新快', value: 'modrinth' },
       { label: 'CurseForge', desc: '体量最大，需要在设置里填 API Key', value: 'curseforge' },
-    ], source === 'all' ? 'all' : source, { label: '聚合搜索', desc: '两个源一起搜，按下载量排', value: 'all' });
+    ], source === 'all' ? 'all' : source, { label: '聚合搜索', desc: '两个源一起搜，按下载量排', value: 'all' }, { confirm: true });
     if (pick === null) return;
     source = pick;
     page = 0;
@@ -158,19 +169,48 @@ export function renderContent(kind, ctx) {
   bar.appendChild(srcBtn);
   bar.appendChild(iconButton('refresh', () => { page = 0; load(); }, '重新加载列表', 'capsule sm icon-only'));
 
-  const hint = document.createElement('div');
-  hint.style.cssText = 'font-size:11.5px;color:rgba(24,25,29,.55);white-space:nowrap;padding:0 4px 0 12px;display:flex;align-items:center;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;max-width:38%';
-  const hintText = inst
-    ? [inst.name && inst.name !== inst.version ? inst.name : '', inst.version, loader].filter(Boolean).join(' · ')
-    : '还没有实例';
-  hint.textContent = hintText;
-  hint.title = hintText;
+  // 当前筛选的游戏版本：以前这里是一段没有边框的裸文字（"1.16.5"），
+  // 看着像漏渲染，用户也不知道它是筛选条件。做成可点的胶囊
+  const verChip = capsule({ label: '全部版本', icon: 'box', cls: 'sm', onClick: () => openVersionPicker() });
+  function paintChip() {
+    const label = gameVersion ? `${gameVersion}${loader ? ' · ' + loader : ''}` : '全部版本';
+    verChip.querySelector('span').textContent = label;
+    verChip.title = gameVersion ? `当前只看 ${label} 的内容，点一下换版本` : '不限游戏版本，点一下选';
+  }
+
+  async function openVersionPicker() {
+    const items = state.instances.map((i) => ({
+      label: `${i.version}${i.loader && i.loader !== 'vanilla' ? ' · ' + i.loader : ' · 原版'}`,
+      desc: i.name && i.name !== i.version ? i.name : (i.id === state.config.selectedInstance ? '当前实例' : ''),
+      value: i.id,
+    }));
+    if (!items.length) {
+      toast('还没有实例，先在「下载」页装一个版本');
+      return;
+    }
+    const pick = await pickList('筛选游戏版本', items, curInstId, { label: '全部版本', desc: '不限版本和加载器', value: '' }, { confirm: true });
+    if (pick === null) return;
+    if (pick === '') {
+      gameVersion = ''; loader = ''; curInstId = '';
+    } else {
+      const it = state.instances.find((x) => x.id === pick);
+      if (!it) return;
+      gameVersion = it.version;
+      loader = it.loader && it.loader !== 'vanilla' ? it.loader : '';
+      curInstId = pick;
+    }
+    filterOverride = { gameVersion, loader, curInstId };
+    paintChip();
+    page = 0;
+    load();
+  }
+  paintChip();
 
   const list = document.createElement('div');
   list.className = 'scroll';
-  list.style.cssText = 'display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding-right:4px';
+  list.style.cssText = 'display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding-right:4px;padding-bottom:6px';
 
-  bar.append(search, hint);
+  bar.append(search, verChip);
 
   let query = '';
   let timer = null;
@@ -187,7 +227,9 @@ export function renderContent(kind, ctx) {
   const pagerInfo = document.createElement('div');
   pagerInfo.style.cssText = 'font-size:11.5px;color:rgba(24,25,29,.6);flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
   pager.append(prevBtn, pagerInfo, nextBtn);
-  box.append(bar, list);
+  // 分页条在滚动区外面：塞进 .scroll 里的话 sticky 会吸附在 padding-box 上，
+  // 停在离底边 62px 的地方，内容从它下面穿过去
+  box.append(bar, list, pager);
 
   function paintPager(count) {
     const from = count ? page * PAGE + 1 : 0;
@@ -286,15 +328,81 @@ export function renderContent(kind, ctx) {
         card.addEventListener('click', () => openDetail(p));
         list.appendChild(card);
       }
-      list.appendChild(pager);
       clearTimeout(stuckTimer);
       paintPager(res.hits.length);
     } catch (e) {
       clearTimeout(stuckTimer);
       list.innerHTML = '';
-      list.appendChild(emptyState('搜索失败：' + (e.message || e)));
+      list.appendChild(errorCard(e));
       paintPager(0);
     }
+  }
+
+  // IPC 传上来的错误带一层 "Error invoking remote method 'content:search': Error:"，
+  // 这层前缀对玩家没有意义，先剥掉
+  function cleanErr(e) {
+    let msg = String((e && e.message) || e || '未知错误');
+    for (let i = 0; i < 4; i++) {
+      const next = msg
+        .replace(/^Error invoking remote method '[^']*':\s*/i, '')
+        .replace(/^Error:\s*/i, '');
+      if (next === msg) break;
+      msg = next;
+    }
+    return msg.trim();
+  }
+
+  // 出错不再是壁纸上的一行灰字：给一张卡片，该修什么就放一个按钮
+  function errorCard(e) {
+    const msg = cleanErr(e);
+    const needKey = /curseforge/i.test(msg) && /(key|密钥|令牌)/i.test(msg);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.cssText = 'align-items:flex-start;gap:12px;cursor:default;padding:16px 18px;flex-direction:column';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;gap:10px';
+    const badge = document.createElement('div');
+    badge.className = 'loader-badge';
+    badge.style.cssText = 'width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:rgba(255,255,255,.6)';
+    badge.innerHTML = icon(needKey ? 'gear' : 'box');
+    const titles = document.createElement('div');
+    const h = document.createElement('div');
+    h.className = 'card-title';
+    h.textContent = needKey ? 'CurseForge 需要 API Key' : '搜索失败';
+    const sub = document.createElement('div');
+    sub.className = 'meta-line';
+    sub.textContent = needKey
+      ? 'CurseForge 的接口必须带 Key 才能查。填一次就一直在，也可以先用 Modrinth。'
+      : msg.split('\n')[0].slice(0, 120);
+    titles.append(h, sub);
+    head.append(badge, titles);
+
+    card.appendChild(head);
+
+    if (!needKey) {
+      const detail = document.createElement('div');
+      detail.style.cssText = 'font-size:12px;line-height:1.7;color:rgba(24,25,29,.62);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;width:100%';
+      detail.textContent = msg;
+      card.appendChild(detail);
+    }
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+    if (needKey) {
+      actions.append(capsule({ label: '去设置填 Key', icon: 'gear', cls: 'sm selected', onClick: () => navigate('settings') }));
+      if (source !== 'modrinth') {
+        actions.append(capsule({ label: '改用 Modrinth', cls: 'sm', onClick: () => {
+          source = 'modrinth';
+          srcBtn.querySelector('span').textContent = SOURCE_LABEL[source];
+          page = 0;
+          load();
+        } }));
+      }
+    }
+    actions.append(capsule({ label: '重试', icon: 'refresh', cls: 'sm', onClick: () => load() }));
+    card.appendChild(actions);
+    return card;
   }
 
   search.querySelector('input').addEventListener('input', (e) => {
@@ -312,7 +420,7 @@ export function renderContent(kind, ctx) {
     backBar.style.cssText = 'padding:8px 14px;display:flex;align-items:center;gap:12px';
     const back = capsule({ label: '返回', icon: 'left', cls: 'sm', onClick: () => {
       box.innerHTML = '';
-      bar.append(search, hint);
+      bar.append(search, verChip);
   box.append(bar, list, pager);
     } });
     const name = document.createElement('div');
@@ -397,6 +505,9 @@ export function renderContent(kind, ctx) {
               } else {
                 await W.installContent({ kind, projectId: project.id || project.slug, versionId: v.id, instanceId });
               }
+              // 装完要重读实例：版本页的「N 个模组」是从实例列表里取的，
+              // 不刷新就会出现「刚装完 Sodium，还显示 0 个模组」
+              await refresh('instances');
               task.update(1, '安装完成');
             } finally { task.done(); if (taskId) releaseImport(taskId); }
             toast(`已安装 ${v.fileName || v.versionNumber}`);

@@ -142,7 +142,11 @@ export function panel(cls = '') {
 }
 
 /** 单选列表弹层：list = [{label, desc, value}]，返回 value 或 null */
-export function pickList(title, list, current = '', extra = null) {
+export function pickList(title, list, current = '', extra = null, opts = {}) {
+  // confirm: 点一项先只是选中，还要按「确定」才生效。
+  // 下载源、筛选版本这类单选以前只有「取消」，选了立刻关窗，像是没点完
+  const needConfirm = !!opts.confirm;
+  let pending = current;
   return new Promise((resolve) => {
     const root = document.getElementById('modal-root');
     root.classList.add('on');
@@ -167,9 +171,14 @@ export function pickList(title, list, current = '', extra = null) {
         ? all.filter((it) => (it.label + ' ' + (it.desc || '')).toLowerCase().includes(filter))
         : all.slice();
       if (!rows.length) box.appendChild(el('<div class="pick-empty">没有匹配的</div>'));
+      const chosen = needConfirm ? pending : current;
       rows.forEach((it) => {
-        const row = el(`<div class="pick-row ${it.value === current ? 'on' : ''}"><span class="pick-dot"></span><div class="pick-txt"><b>${it.label}</b><small>${it.desc || ''}</small></div></div>`);
-        row.addEventListener('click', () => close(it.value));
+        const row = el(`<div class="pick-row ${it.value === chosen ? 'on' : ''}"><span class="pick-dot"></span><div class="pick-txt"><b>${it.label}</b><small>${it.desc || ''}</small></div></div>`);
+        row.addEventListener('click', () => {
+          if (!needConfirm) { close(it.value); return; }
+          pending = it.value;
+          paint();
+        });
         box.appendChild(row);
       });
     }
@@ -177,6 +186,11 @@ export function pickList(title, list, current = '', extra = null) {
 
     const cancel = capsule({ label: '取消', cls: 'sm', onClick: () => close(null) });
     wrap.querySelector('.modal-actions').appendChild(cancel);
+    if (needConfirm) {
+      wrap.querySelector('.modal-actions').appendChild(
+        capsule({ label: '确定', cls: 'sm selected', onClick: () => close(pending) }),
+      );
+    }
 
     root.innerHTML = '';
     const mask = el('<div class="modal-mask"></div>');
@@ -220,7 +234,13 @@ export async function javaPicker(opts = {}) {
   for (const j of data.system) {
     // 同大版本已经有内置/已解压的了，就不再重复列本机的
     if (data.bundled.some((b) => b.major === j.major || (b.path && b.path === j.path))) continue;
-    rows.push({ key: `s${j.path}`, name: `Java ${j.major}`, sub: `${j.version}${j.vendor ? ' · ' + j.vendor : ''} · 本机`, badge: '本机', major: j.major, path: j.path, ready: true });
+    rows.push({
+      key: `s${j.path}`,
+      name: `Java ${j.major}`,
+      // 只写“本机”时，几行长得一模一样；把真实路径带上，谁是谁一眼分得清
+      sub: `${j.version}${j.vendor ? ' · ' + j.vendor : ''} · ${j.path}`,
+      badge: '本机', major: j.major, path: j.path, ready: true,
+    });
   }
   for (const j of data.imported) {
     rows.push({ key: `i${j.path}`, name: `Java ${j.major}`, sub: j.path, badge: '已导入', major: j.major, path: j.path, ready: true });

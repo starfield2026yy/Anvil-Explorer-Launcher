@@ -1,6 +1,6 @@
 // 设置页
 import { state, setWallpaper, applyWallpaper } from '../app.js';
-import { capsule, icon, iconButton, panel, toast, modal, javaPicker } from '../ui.js';
+import { capsule, icon, iconButton, panel, toast, modal, javaPicker, el } from '../ui.js';
 
 const W = window.ael;
 
@@ -432,8 +432,39 @@ export function renderSettings(data, ctx) {
     } });
     repo.append(open, copy);
     repo.querySelector('#repoUrl').addEventListener('click', () => W.openUrl(repoUrl));
+
+    // 更新日志：读随包的 CHANGELOG.md。以前只有 README 里写，装好的人根本看不到。
+    const logRow = document.createElement('div');
+    logRow.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px';
+    const logBtn = capsule({ label: '更新日志', icon: 'box', cls: 'sm', onClick: async () => {
+      const root = document.getElementById('modal-root');
+      const mask = el('<div class="modal-mask"></div>');
+      const box = el(`<div class="modal" style="width:min(680px,94%);max-height:86vh;display:flex;flex-direction:column">
+        <h3>更新日志</h3>
+        <div class="chg-body" style="overflow:auto;flex:1;min-height:120px;font-size:12.5px;line-height:1.75;word-break:break-word"></div>
+        <div class="modal-actions"></div>
+      </div>`);
+      const close = () => { root.classList.remove('on'); root.innerHTML = ''; };
+      mask.addEventListener('click', close);
+      box.querySelector('.modal-actions').appendChild(capsule({ label: '关闭', cls: 'sm', onClick: close }));
+      root.innerHTML = '';
+      root.appendChild(mask);
+      root.appendChild(box);
+      root.classList.add('on');
+      const bodyEl = box.querySelector('.chg-body');
+      bodyEl.textContent = '读取中…';
+      try {
+        const text = await W.appChangelog();
+        bodyEl.innerHTML = text ? mdMini(text) : '<p style="color:#666">包里没有 CHANGELOG.md（可能是自己打的包没带上这个文件）</p>';
+        bodyEl.scrollTop = 0;
+      } catch (e) {
+        bodyEl.textContent = '读取失败：' + (e.message || e);
+      }
+    } });
     // 放进左侧文字列，占满整行，别跟许可证正文挤在一起
     const main = p.querySelector('.sr-main') || p;
+    logRow.append(logBtn);
+    main.appendChild(logRow);
     repo.style.marginTop = '16px';
     main.appendChild(repo);
     return p;
@@ -454,4 +485,28 @@ export function renderSettings(data, ctx) {
   fill();
   page.append(topBar, body);
   return page;
+}
+
+// 更新日志的极简渲染：## 标题、- 列表、空行分段。不用引入任何库。
+function mdMini(src) {
+  // 先转义再处理行内 `code`，不然反引号会原样出现在弹窗里
+  const esc = (t) => t
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/`([^`]+)`/g, '<code style="font-family:ui-monospace,Consolas,monospace;font-size:11.5px;background:rgba(17,18,20,.07);padding:1px 5px;border-radius:4px">$1</code>');
+  const out = [];
+  let list = null;
+  const flush = () => { if (list) { out.push(`<ul style="margin:4px 0 10px;padding-left:18px">${list.join('')}</ul>`); list = null; } };
+  for (const raw of src.split('\n')) {
+    const line = raw.replace(/\r/g, '');
+    const t = line.trim();
+    if (!t) { flush(); continue; }
+    if (t.startsWith('# ')) { flush(); continue; }
+    if (t.startsWith('## ')) { flush(); out.push(`<div style="font-size:13.5px;font-weight:600;margin:14px 0 4px;color:#111">${esc(t.slice(3))}</div>`); continue; }
+    if (t.startsWith('### ')) { flush(); out.push(`<div style="font-size:13px;font-weight:600;margin:10px 0 3px;color:#333">${esc(t.slice(4))}</div>`); continue; }
+    if (t.startsWith('- ') || t.startsWith('* ')) { (list = list || []).push(`<li style="margin:2px 0;color:#3a3a3a">${esc(t.slice(2))}</li>`); continue; }
+    flush();
+    out.push(`<p style="margin:0 0 8px;color:#3a3a3a">${esc(t)}</p>`);
+  }
+  flush();
+  return out.join('');
 }

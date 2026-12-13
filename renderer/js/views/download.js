@@ -31,6 +31,7 @@ const LOADERS = [
   { id: 'optifine', label: 'OptiFine', note: '优化与光影支持' },
 ];
 
+const TYPE_TEXT = { release: '正式版', snapshot: '测试版', old_beta: '远古测试版', old_alpha: '远古版' };
 const TYPE_BLOCK = { 正式版: 'Grass', 测试版: 'CommandBlock', 远古版: 'CobbleStone', 愚人节版本: 'GoldBlock' };
 function versionIcon(v) {
   const byLabel = TYPE_BLOCK[v.label];
@@ -125,7 +126,7 @@ export function renderDownload(data, ctx) {
           <div class="loader-badge">${versionIcon(v)}</div>
           <div style="flex:1;min-width:0">
             <div class="card-title">${v.id}
-              <span style="font-size:11px;font-weight:500;color:rgba(17,18,20,.55);margin-left:8px">${v.label || v.type || ''}</span>
+              <span class="ver-tag">${v.label || TYPE_TEXT[v.type] || v.type || ''}</span>
             </div>
             <div class="meta-line">${String(v.releaseTime || '').replace('T', ' ').replace('Z', '').slice(0, 19)}</div>
           </div>`;

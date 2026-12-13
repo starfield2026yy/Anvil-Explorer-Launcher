@@ -1,6 +1,6 @@
 // 联机页：陶瓦联机（Terracotta）—— 通过其本机 HTTP API 创建 / 加入房间
 import { state } from '../app.js';
-import { capsule, icon, panel, toast, el } from '../ui.js';
+import { capsule, icon, panel, toast, el, pickList } from '../ui.js';
 
 const W = window.ael;
 
@@ -23,10 +23,108 @@ export function renderLink(data, ctx) {
   const stage = document.createElement('div');
   stage.style.cssText = 'flex:1;display:flex;align-items:center;justify-content:center;gap:16px;min-height:0';
 
-  const footer = el(`<div class="panel caps-bar" style="display:flex;align-items:center;gap:10px;justify-content:center;font-size:11px;color:rgba(24,25,29,.62);background:rgba(255,255,255,.72);padding:8px 14px;text-align:center;flex:0 0 auto;margin:0 auto;max-width:760px;width:100%"></div>`);
+  // 联机内核版本。v0.4.2 的更新说明里明确「移除对 TerracottaLegacy 和 PCL2CE 房间格式的支持」，
+  // 所以它跟还在用旧格式的启动器（FCL 之类）看不到同一个房间；0.4.1 两种都认。
+  let kernel = '0.4.1';
+  let etVersion = '';
+  let kernels = { '0.4.1': { note: '兼容 FCL / PCL2CE 等旧房间格式，默认' }, '0.4.2': { note: '最新内核，已移除旧房间格式支持' } };
+
+  const kernelChip = capsule({ label: '内核 0.4.1', cls: 'sm', onClick: async () => {
+    const list = Object.entries(kernels).map(([v, info]) => ({ value: v, label: `Terracotta ${v}`, desc: info.note || '' }));
+    const picked = await pickList('联机内核版本', list, kernel);
+    if (!picked || picked === kernel) return;
+    try {
+      await W.linkKernel(picked);
+      kernel = picked;
+      stopPolling();
+      view = { kind: 'idle', data: null };
+      syncKernelChip();
+      toast(picked === '0.4.1' ? '已切到 0.4.1：兼容 FCL 等旧房间格式' : '已切到 0.4.2：只能和同样用 0.4.2 的人连');
+      render();
+    } catch (e) { toast('切换失败：' + (e.message || e)); }
+  } });
+
+  kernelChip.style.cssText = 'flex:0 0 auto;white-space:nowrap';
+
+  function syncKernelChip() {
+    const label = `内核 ${kernel}${etVersion ? ' · EasyTier ' + etVersion.replace(/^v/, '') : ''}`;
+    kernelChip.querySelector('span') ? (kernelChip.querySelector('span').textContent = label) : (kernelChip.textContent = label);
+    kernelChip.title = kernel === '0.4.1'
+      ? 'Terracotta 0.4.1：兼容 FCL / PCL2CE 的旧房间格式'
+      : 'Terracotta 0.4.2：已移除旧房间格式，只能与 0.4.2 互连';
+  }
+
+  // 自检：把「启动器 / 内核 / 系统」三层问题分开，结论直接写出来，不用开 cmd
+  const diagChip = capsule({ label: '自检', icon: 'search', cls: 'sm', onClick: async () => {
+    openDiag();
+  } });
+
+  async function openDiag() {
+    const root = document.getElementById('modal-root');
+    const mask = el('<div class="modal-mask"></div>');
+    const box = el(`<div class="modal" style="width:min(640px,94%);max-height:86vh;display:flex;flex-direction:column">
+      <h3>联机自检</h3>
+      <div class="sub" style="margin:-4px 0 8px">内核 / 虚拟网卡 / 公共节点 / 内核日志，四项一起看</div>
+      <div class="diag-body" style="overflow:auto;flex:1;min-height:120px;display:flex;flex-direction:column;gap:8px;font-size:12.5px">
+        <div class="sub">正在检查，大约 8 秒…</div>
+      </div>
+      <div class="modal-actions"></div>
+    </div>`);
+    const close = () => { root.classList.remove('on'); root.innerHTML = ''; };
+    mask.addEventListener('click', close);
+    box.querySelector('.modal-actions').appendChild(capsule({ label: '关闭', cls: 'sm', onClick: close }));
+    box.querySelector('.modal-actions').appendChild(capsule({ label: '复制结论', cls: 'sm selected', onClick: async () => {
+      const txt = box._report;
+      if (!txt) return;
+      try { await navigator.clipboard.writeText(txt); toast('已复制'); } catch { toast('复制失败，手动选吧'); }
+    } }));
+    root.innerHTML = '';
+    root.appendChild(mask);
+    root.appendChild(box);
+    root.classList.add('on');
+
+    const body = box.querySelector('.diag-body');
+    let r;
+    try { r = await W.linkDiag(); } catch (e) { body.innerHTML = `<div>自检失败：${e.message || e}</div>`; return; }
+
+    const line = (ok, text) => `<div style="display:flex;gap:8px;align-items:flex-start;line-height:1.7">
+      <span style="flex:0 0 auto;font-weight:700;color:${ok === null ? 'rgba(24,25,29,.6)' : ok ? '#1f7a4d' : '#b23b2e'}">${ok === null ? '·' : ok ? '✓' : '×'}</span>
+      <span style="flex:1;min-width:0">${text}</span></div>`;
+
+    const nodes = (r.nodes || []).map((n) => `${n.host}:${n.port} ${n.ok ? `通（${n.ms} ms）` : `不通（${n.note || '失败'}）`}`).join('<br>');
+    const alive = (r.nodes || []).filter((n) => n.ok).length;
+
+    body.innerHTML = [
+      `<div style="font-weight:650">内核</div>`,
+      line(!!r.kernel, `${r.kernel || '未知'}${r.meta && r.meta.easytier_version ? ' · EasyTier ' + r.meta.easytier_version : ''}${r.port === 0 ? '（进程没起来）' : ''}`),
+      `<div style="font-weight:650;margin-top:4px">虚拟网卡</div>`,
+      line(r.adapter && r.adapter.ok, (r.adapter && r.adapter.detail) || '未知'),
+      `<div style="font-weight:650;margin-top:4px">公共节点（${alive}/${(r.nodes || []).length} 可用）</div>`,
+      line(alive > 0, nodes || '无'),
+      `<div style="font-weight:650;margin-top:4px">结论</div>`,
+      (r.verdict || []).map((v) => line(false, v)).join(''),
+      r.logTail ? `<div style="font-weight:650;margin-top:6px">内核日志（尾部）</div><pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.5;background:rgba(255,255,255,.6);border:1px solid rgba(24,25,29,.1);border-radius:10px;padding:10px;margin:0;max-height:220px;overflow:auto">${(r.logTail || '').replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))}</pre>` : `<div class="sub" style="margin-top:6px">没找到内核日志文件（${r.logFile || '路径未命中'}），说明内核这次没写盘</div>`,
+    ].join('');
+
+    box._report = [
+      `AEL 联机自检 ${new Date(r.at).toLocaleString()}`,
+      `内核: ${r.kernel} / EasyTier ${r.meta ? r.meta.easytier_version : '?'}`,
+      `虚拟网卡: ${r.adapter ? r.adapter.detail : '?'}`,
+      `节点: ${(r.nodes || []).map((n) => `${n.host}:${n.port}=${n.ok ? 'ok' : n.note}`).join(', ')}`,
+      `结论: ${(r.verdict || []).join(' / ')}`,
+      r.logFile ? `日志: ${r.logFile}` : '日志: 无',
+      '',
+      r.logTail || '',
+    ].join('\n');
+  }
+
+  const footer = el(`<div class="panel caps-bar" style="display:flex;align-items:center;gap:10px;justify-content:center;font-size:11px;color:rgba(24,25,29,.62);background:rgba(255,255,255,.72);padding:8px 14px;text-align:center;flex:0 0 auto;flex-wrap:wrap;margin:0 auto;max-width:820px;width:100%"></div>`);
   const footText = document.createElement('span');
   footText.textContent = '联机由 Terracotta | 陶瓦联机（作者 Burning_TNT，AGPL-3.0）提供，内核以独立进程运行，本启动器只调用其本机 HTTP API。';
+  footer.appendChild(kernelChip);
+  footer.appendChild(diagChip);
   footer.appendChild(footText);
+  syncKernelChip();
 
   let view = { kind: 'idle', data: null };
   let timer = null;
@@ -78,6 +176,10 @@ export function renderLink(data, ctx) {
     setState('loading', null);
     try {
       const res = await W.linkPrepare();
+      if (res && res.kernels) kernels = res.kernels;
+      if (res && res.kernel) { kernel = res.kernel; }
+      if (res && res.meta && res.meta.easytier_version) etVersion = res.meta.easytier_version;
+      syncKernelChip();
       if (res && res.meta) toast('联机内核就绪 ' + res.meta.version);
       setState('idle', null);
     } catch (e) {
@@ -121,6 +223,12 @@ export function renderLink(data, ctx) {
           } catch (e) { setState('error', { message: e.message }); }
         }, false),
     );
+    if (kernel === '0.4.2') {
+      wrap.appendChild(el(`<div style="width:100%;max-width:760px;margin-top:-4px;font-size:11.5px;color:rgba(24,25,29,.6);text-align:center;line-height:1.7">
+        当前内核 0.4.2 已移除旧房间格式（官方更新说明：「移除对 TerracottaLegacy 和 PCL2CE 房间格式的支持」）：
+        FCL 内置的内核还是 0.4.1 一代（EasyTier v2.5.0-terracotta.2），所以和它看不到同一个房间。
+        把底部内核切到 <b>0.4.1</b> 再试。</div>`));
+    }
     return wrap;
   }
 
@@ -242,6 +350,9 @@ export function renderLink(data, ctx) {
         setState('idle', null);
       } }));
       stage.appendChild(c);
+    } else {
+      // 兜底：内核回了没见过的状态，别给用户一张空白页
+      stage.appendChild(idleCards());
     }
   }
 

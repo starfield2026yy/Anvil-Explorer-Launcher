@@ -664,3 +664,66 @@ FCL 快，是因为它不做这种逐文件重试：源是可用的就直接一�
 | 小整合包回归（mods + overrides） | — | 3 秒 |
 
 你那边带宽比这台机器好，第一次导入应该在 1–2 分钟；第二次点同一个包基本是秒过。
+
+## v41：跟 FCL 联不上，是因为内核版本太高
+
+你猜的方向是对的，而且能查到证据。
+
+### 证据一：FCL 仓库里就带着内核
+
+`FCL-Team/FoldCraftLauncher` 仓库里有个 `Terracotta` 模块，`jniLibs/*/libterracotta.so` 是它的安卓内核。把那个 so 拉下来 `strings` 一遍，版本串是：
+
+```
+protocols  Terracotta 050b551, EasyTier v2.5.0-terracotta.2
+```
+
+也就是说 FCL 那一代内核基于 commit `050b551`、EasyTier `v2.5.0-terracotta.2`，**正好是 Terracotta 0.4.1 的一代**（0.4.1 的更新说明里就写着 "Bump EasyTier to v2.5.0-terracotta.2"）。它还在用 scaffold 房间（so 里能看到 `scaffolding-mc-server-`、`[RoomExperiment]: Cannot find scaffolding server`）。
+
+### 证据二：0.4.2 把旧房间格式删了
+
+Terracotta v0.4.2 的发行说明里有一条：
+
+> 移除对 TerracottaLegacy 和 PCL2CE 房间格式的支持（PR #118）
+
+所以 0.4.2 只能和同样 0.4.2 的人待在同一个房间；对面是 FCL（0.4.1 一代）时，房间列表里根本看不到对方。跟 EasyTier 无关 —— 两个内核的 EasyTier 都是 `v2.5.0-terracotta.2`（我用 Linux 版实测过 `/meta`，`version` 分别是 0.4.1 / 0.4.2，`easytier_version` 完全一致）。
+
+### 这一版改了什么
+
+1. **默认内核改成 0.4.1**，并且内置了两个包（`vendor/terracotta/` 下 0.4.1 与 0.4.2 各一份，各 7.8 MB），切版本不用联网。
+2. 内核按版本分文件名存（`bin/terracotta-0.4.1.exe` / `terracotta-0.4.2.exe`），切换不覆盖、不重下；启动时发现版本变了会自动重启内核进程。
+3. 联机页底部多了一个胶囊：`内核 0.4.1 · EasyTier 2.5.0-terracotta.2`。点它可以切 0.4.2，两边版本号摆在明面上，跟朋友核对一眼就知道问题在哪。
+4. 选了 0.4.2 时，联机页会直接提示：
+
+   > 当前内核 0.4.2 已移除旧房间格式（官方更新说明：「移除对 TerracottaLegacy 和 PCL2CE 房间格式的支持」）：FCL 内置的内核还是 0.4.1 一代（EasyTier v2.5.0-terracotta.2），所以和它看不到同一个房间。把底部内核切到 0.4.1 再试。
+
+5. 解包内核时把包里的 `VCRUNTIME140.DLL` 也一起落到 `bin/`，不再只拷 exe（0.4.1 的 Windows 包里带了这个 DLL）。
+6. 联机页加了一层兜底：内核回了没见过的状态不会再给一张空白页。
+
+### 结论（联机怎么配对）
+
+- 和 **FCL / PCL2CE / 老版 HMCL** 联机 → 内核用 **0.4.1**（默认已是）。
+- 只有确认两边都是 AEL、都切成 **0.4.2** 时，才用 0.4.2。
+- 判断方法：底部那行 `内核 x · EasyTier y`，两端 x 一致、y 一致才连得上。
+
+## v42：联机自检（把"启动器的问题"和"内核/系统的问题"分开）
+
+你那次定性是对的：AEL 只做三件事——拉起内核、把端口写进握手文件、按官方 HTTP API 调 `/state/scanning`，之后节点建没建起来、网卡有没有、房间在不在网上，全在陶瓦内核里。但"我的启动器没问题"这句话不该由我口头保证，得有能点一下就看到的事实。所以这一版把排查做进了界面。
+
+联机页底部多了一个 **自检** 胶囊，点开是一张面板，四项并列：
+
+1. **内核**：版本 + EasyTier 版本 + 进程端口（`0.4.1 · EasyTier v2.5.0-terracotta.2`）。端口空 = 内核没起来，跟网络无关。
+2. **虚拟网卡**：`ipconfig /all`（Windows）/ `ifconfig`（macOS）/ `ip addr`（Linux）里找 `10.144.144.x`。找不到就直说：
+
+   > 没找到 10.144.144.x：虚拟网卡没建起来（WinTun 驱动或权限问题）
+
+   如果只有 wintun/easytier 命名的接口但没地址，会单独说"驱动装上了但没启用"，这两种情况修法不一样。
+3. **公共节点**：TCP 连 `public.easytier.top:11010`、`public2.easytier.cn:54321`、`etnode.zkitefly.eu.org:443`，逐个给结果和耗时（`通 509 ms` / `不通 ENOTFOUND`），右上角直接写 `1/3 可用`。
+4. **内核日志尾部**：从工作目录的 `terracotta/<时间戳>/application.log` 抓最后 60 行（`[Core]: Setting to state SCANNING.`、`[RoomExperiment]: Cannot find scaffolding server.` 这类都在里面），可以在面板里滚，也能一键"复制结论"整段发给别人。
+
+结论是按上面这些事实拼出来的，不猜：
+
+- 三个节点全不通 → 「房间能开、码能出，但你的节点进不了组网，别人永远看不到你。先换网络（手机热点）或挂代理」。
+- 节点通、但没网卡 → 「EasyTier 没把隧道建起来，房客连不到你的 LAN 端口，多半是 WinTun 驱动没装好或被安全软件拦住」。
+- 网卡和节点都正常、房客还是看不到 → 「把日志最后几十行发出来」，并提示这种时候问题在房主那边的 scaffold 广播，不在启动器。
+
+顺带一提，`etnode.zkitefly.eu.org` 在云主机上实测是通的（509 ms），两个国内节点在这台机器上 DNS 都解析不到 —— 这也说明"节点通不通"和"你的机器能不能联机"本来就是两件事，值得分开看。

@@ -275,6 +275,14 @@ async function install(o) {
     }, signal);
   }
 
+  // 1.6 及以前用的是「按名字」的资源索引（legacy / pre-1.6），游戏不会去 objects 里按哈希找，
+  // 而是直接在 assetsRoot 下按 sound/xxx.ogg、lang/zh_CN.lang 这种路径读。
+  // 所以要把 objects 摊成 assets/virtual/<index>/<原名>，启动时 assets_root 指这个目录。
+  if (indexJson && assetIndex && LEGACY_ASSET_INDEXES.has(assetIndex.id)) {
+    const n = expandLegacyAssets(assetsDir, assetIndex.id, indexJson);
+    onLog(`远古版资源已展开到 assets/virtual/${assetIndex.id}（${n} 个文件）`);
+  }
+
   if (failed.length) onLog(`有 ${failed.length} 个文件没下下来，游戏仍可启动，缺的声音/贴图会显示为默认值`);
 
   if (signal && signal.aborted) throw new Error('已取消');
@@ -300,4 +308,30 @@ async function ensureLibraries(json, dir, onProgress = () => {}) {
   return arts.length;
 }
 
-module.exports = { install, collect, ensureLibraries, readVersionJson, ruleAllowed, OS_NAME, OS_ARCH };
+const LEGACY_ASSET_INDEXES = new Set(['legacy', 'pre-1.6']);
+
+
+/**
+ * 1.6 及以前的资源索引是「按名字」的：游戏读 <assetsRoot>/sound/xxx.ogg、lang/zh_CN.lang，
+ * 不会去 objects/<hash 前缀>/<hash> 里找。所以要把 objects 摊成原名，
+ * 落到 assets/virtual/<indexId>/。objects 和 virtual 在同一个盘，优先硬链接省空间。
+ */
+function expandLegacyAssets(assetsDir, indexId, indexJson) {
+  const vdir = path.join(assetsDir, 'virtual', indexId);
+  fs.mkdirSync(vdir, { recursive: true });
+  let linked = 0;
+  for (const [name, obj] of Object.entries(indexJson.objects || {})) {
+    if (!obj || !obj.hash) continue;
+    const src = path.join(assetsDir, 'objects', obj.hash.slice(0, 2), obj.hash);
+    const dst = path.join(vdir, name);
+    if (!fs.existsSync(src) || fs.existsSync(dst)) continue;
+    try {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      try { fs.linkSync(src, dst); } catch { fs.copyFileSync(src, dst); }
+      linked++;
+    } catch {}
+  }
+  return linked;
+}
+
+module.exports = { install, collect, ensureLibraries, readVersionJson, ruleAllowed, LEGACY_ASSET_INDEXES, expandLegacyAssets, OS_NAME, OS_ARCH };

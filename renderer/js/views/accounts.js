@@ -181,8 +181,9 @@ export function renderAccounts(data, ctx) {
     const actions = document.createElement('div');
     actions.className = 'acc-actions';
 
-    actions.append(
-      iconButton('hanger', async () => {
+    // 皮肤 / 披风入口，单独抽出来：卡片上「皮肤文件缺失」也点这里
+    const openSkinMenu = async () => {
+
         const choice = await modal({
           title: '皮肤与披风',
           text: '当前模型：' + (acc.variant === 'slim' ? 'Alex（细手臂）' : 'Steve（粗手臂）'),
@@ -254,7 +255,10 @@ export function renderAccounts(data, ctx) {
         await refresh('accounts');
         await loadPreview();
         toast('已更新，下次启动生效');
-      }, '皮肤与披风', 'capsule sm icon-only'),
+    };
+
+    actions.append(
+      iconButton('hanger', () => openSkinMenu(), '皮肤与披风', 'capsule sm icon-only'),
 
       iconButton('refresh', async () => {
         await refresh('accounts');
@@ -306,6 +310,26 @@ export function renderAccounts(data, ctx) {
       }
     };
     paintFace(acc.skinPath);
+
+    // 皮肤路径失效（外部临时目录被清、文件被删）时直接标红：
+    // 这类问题玩家几乎不可能自己定位，只会觉得「皮肤莫名其妙没了」
+    (async () => {
+      const p = acc.skinPath || '';
+      // 内置默认皮肤不算缺失：新账号还没选皮肤是正常的。
+      // 是否内置由主进程判定（必须真的在启动器 assets 目录里），不用路径包含匹配
+      const bundled = typeof acc._skinBundled === 'boolean'
+        ? acc._skinBundled
+        : (!p || p.startsWith('/assets/skins/'));
+      if (bundled) return;
+      let url = null;
+      try { url = await W.mediaDataUrl(p); } catch {}
+      if (url || !card.isConnected) return;
+      const warn = document.createElement('div');
+      warn.className = 'acc-warn';
+      warn.textContent = '皮肤文件缺失，点此重新选择';
+      warn.addEventListener('click', async (e) => { e.stopPropagation(); await openSkinMenu(); });
+      card.querySelector('.acc-info').appendChild(warn);
+    })();
 
     return card;
   }

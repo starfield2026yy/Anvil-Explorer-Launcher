@@ -9,6 +9,22 @@ const net = require('./net');
 
 const REPO = 'https://api.github.com/repos/burningtnt/Terracotta/releases/latest';
 const FALLBACK_TAG = 'v0.4.2';
+/**
+ * 内核版本为什么要能选：
+ * v0.4.2 的发行说明里有一句「移除对 TerracottaLegacy 和 PCL2CE 房间格式的支持」（PR #118）。
+ * 也就是说 0.4.2 只能和同样跑 0.4.2 的人开黑，跟还在用旧房间格式的启动器（FCL 等）互相看不见房间。
+ * 0.4.1 两种格式都认，所以**默认用 0.4.1**；确认对方也是新内核时再切 0.4.2。
+ */
+const KERNELS = {
+  '0.4.1': { tag: 'v0.4.1', note: '兼容 FCL / PCL2CE 等旧房间格式，默认' },
+  '0.4.2': { tag: 'v0.4.2', note: '最新内核，已移除旧房间格式支持，只能与 0.4.2 互连' },
+};
+const DEFAULT_KERNEL = '0.4.1';
+
+function kernelOf(v) {
+  const k = String(v || '').replace(/^v/, '');
+  return KERNELS[k] ? k : DEFAULT_KERNEL;
+}
 const ATTR = '联机由 Terracotta | 陶瓦联机（Burning_TNT，AGPL-3.0）提供';
 
 let proc = null;
@@ -27,8 +43,11 @@ function assetName(tag) {
 }
 
 function binDir(userData) { return path.join(userData, 'bin'); }
-function binPath(userData) {
-  return path.join(binDir(userData), process.platform === 'win32' ? 'terracotta.exe' : 'terracotta');
+/** 每个内核版本一个文件名：切版本不用重新下载，也不会互相覆盖 */
+function binPath(userData, kernel) {
+  const k = kernelOf(kernel);
+  const base = process.platform === 'win32' ? `terracotta-${k}.exe` : `terracotta-${k}`;
+  return path.join(binDir(userData), base);
 }
 
 async function resolveAsset() {
@@ -132,29 +151,50 @@ function mirrorUrls(url) {
 }
 
 /** 启动器内置的内核包（打包时放在 resources/vendor/terracotta） */
-function bundledPackage() {
+function bundledPackage(kernel) {
+  const k = kernelOf(kernel);
   const dirs = [];
   if (process.resourcesPath) dirs.push(path.join(process.resourcesPath, 'vendor', 'terracotta'));
   dirs.push(path.join(__dirname, '..', '..', 'vendor', 'terracotta'));
   for (const dir of dirs) {
-    try {
-      const hit = fs.readdirSync(dir).find((n) => /^terracotta-.*(windows|win).*(pkg\.tar\.gz|tar\.gz|zip)$/i.test(n));
-      if (hit) return path.join(dir, hit);
-    } catch {}
+    let list = [];
+    try { list = fs.readdirSync(dir); } catch { continue; }
+    const re = /^terracotta-.*(windows|win).*(pkg\.tar\.gz|tar\.gz|zip)$/i;
+    const near = (n) => n.includes(`-${k}-`) || n.includes(`-${k}.`);
+    const hit = list.find((n) => re.test(n) && near(n)) || list.find(re);
+    if (hit) return path.join(dir, hit);
   }
   return null;
 }
 
+/** 把发行包里的文件都落到内核目录（exe 旁边的 DLL 也要，否则可能缺 VCRUNTIME140） */
+function unpackTo(files, dest, kernel) {
+  const dir = path.dirname(dest);
+  fs.mkdirSync(dir, { recursive: true });
+  const k = kernelOf(kernel);
+  const bin = files.find((f) => /terracotta/i.test(f.name) && /\.exe$/i.test(f.name))
+    || files.find((f) => /terracotta/i.test(f.name) && !f.name.endsWith('.txt'))
+    || files[0];
+  if (!bin) throw new Error('这个压缩包里没找到 terracotta 可执行文件');
+  fs.writeFileSync(dest, bin.data);
+  for (const f of files) {
+    if (f === bin) continue;
+    const base = path.basename(f.name);
+    if (!base || /=/.test(base)) continue; // 跳过 pax 元数据之类的伪条目
+    if (!/\.(dll|so|dylib|json|txt)$/i.test(base)) continue;
+    try { fs.writeFileSync(path.join(dir, base), f.data); } catch {}
+  }
+  try { fs.chmodSync(dest, 0o755); } catch {}
+  return dest;
+}
+
 /** 手动导入内核：玩家自己从 GitHub 下好 tar.gz 或 exe 放进来 */
-function importKernel(userData, srcPath) {
-  const dest = binPath(userData);
+function importKernel(userData, srcPath, kernel) {
+  const dest = binPath(userData, kernel);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const name = path.basename(srcPath).toLowerCase();
   if (/\.tar\.gz$|\.tgz$/.test(name)) {
-    const files = extractTarGz(fs.readFileSync(srcPath));
-    const bin = files.find((f) => /terracotta/i.test(f.name) && !f.name.endsWith('.txt')) || files[0];
-    if (!bin) throw new Error('这个压缩包里没找到 terracotta 可执行文件');
-    fs.writeFileSync(dest, bin.data);
+    unpackTo(extractTarGz(fs.readFileSync(srcPath)), dest, kernel);
   } else {
     fs.copyFileSync(srcPath, dest);
   }
@@ -163,8 +203,9 @@ function importKernel(userData, srcPath) {
 }
 
 /** 下载陶瓦内核（约 10MB，只在第一次联机时跑一次） */
-async function ensureBinary(userData, onProgress = () => {}, onLog = () => {}) {
-  const dest = binPath(userData);
+async function ensureBinary(userData, kernel, onProgress = () => {}, onLog = () => {}) {
+  const k = kernelOf(kernel);
+  const dest = binPath(userData, k);
   if (fs.existsSync(dest)) {
     const st = fs.statSync(dest);
     // 之前失败留下的半截文件直接扔掉，否则会一直“联机没起来”
@@ -172,14 +213,15 @@ async function ensureBinary(userData, onProgress = () => {}, onLog = () => {}) {
     try { fs.unlinkSync(dest); } catch {}
   }
   // 内置内核优先：不用联网也能联机
-  const bundled = bundledPackage();
+  const bundled = bundledPackage(k);
   if (bundled) {
-    onLog('使用内置陶瓦内核');
-    try { importKernel(userData, bundled); } catch (err) { onLog('内置内核解包失败：' + err.message); }
+    onLog(`使用内置陶瓦内核 ${k}（${KERNELS[k].note}）`);
+    try { importKernel(userData, bundled, k); } catch (err) { onLog('内置内核解包失败：' + err.message); }
     if (fs.existsSync(dest) && fs.statSync(dest).size > 1024 * 1024) { onProgress(1, '内置内核就绪'); return dest; }
   }
 
-  const asset = await resolveAsset();
+  const asset = { tag: KERNELS[k].tag, name: assetName(KERNELS[k].tag),
+    url: `https://github.com/burningtnt/Terracotta/releases/download/${KERNELS[k].tag}/${assetName(KERNELS[k].tag)}` };
   const tmp = `${dest}.pkg.tar.gz`;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   onProgress(0, `正在下载陶瓦联机内核 ${asset.tag}`);
@@ -206,12 +248,8 @@ async function ensureBinary(userData, onProgress = () => {}, onLog = () => {}) {
     }
   }
 
-  const files = extractTarGz(buf);
-  const bin = files.find((f) => /terracotta/i.test(f.name) && !f.name.endsWith('.txt')) || files[0];
-  if (!bin) throw new Error('陶瓦联机内核解包失败');
-  fs.writeFileSync(dest, bin.data);
+  unpackTo(extractTarGz(buf), dest, k);
   try { fs.unlinkSync(tmp); } catch {}
-  try { fs.chmodSync(dest, 0o755); } catch {}
   onProgress(1, '内核就绪');
   return dest;
 }
@@ -226,7 +264,12 @@ function readPortFile(file) {
 }
 
 /** 启动陶瓦进程，等待它把端口写进握手文件 */
-async function start(userData, onLog = () => {}) {
+let runningKernel = '';
+
+async function start(userData, kernel, onLog = () => {}) {
+  const k = kernelOf(kernel);
+  // 换内核版本必须重启进程，否则界面显示切了、实际还是旧的在跑
+  if (runningKernel && runningKernel !== k) { await shutdown(); }
   if (port) {
     const ok = await ping(port);
     if (ok) return port;
@@ -235,7 +278,8 @@ async function start(userData, onLog = () => {}) {
   if (starting) return starting;
 
   starting = (async () => {
-    const bin = await ensureBinary(userData, () => {}, onLog);
+    const bin = await ensureBinary(userData, k, () => {}, onLog);
+    runningKernel = k;
     const portFile = path.join(userData, 'terracotta-port.json');
     try { fs.unlinkSync(portFile); } catch {}
 
@@ -256,6 +300,7 @@ async function start(userData, onLog = () => {}) {
       if (p && (await ping(p))) { port = p; return port; }
       await new Promise((r) => setTimeout(r, 250));
     }
+    runningKernel = '';
     throw new Error('陶瓦联机内核启动超时，可以稍后重试');
   })();
 
@@ -296,9 +341,10 @@ const stop = (p) => api(p, '/panic', { peaceful: true });
 async function shutdown() {
   if (port) { try { await stop(port); } catch {} }
   port = 0;
+  runningKernel = '';
   if (proc) { try { proc.kill(); } catch {} proc = null; }
 }
 
-module.exports = {
+module.exports = { KERNELS, DEFAULT_KERNEL, kernelOf,
   ensureBinary, start, state, meta, hostRoom, joinRoom, reset, log, shutdown, ATTR, binPath, importKernel,
 };

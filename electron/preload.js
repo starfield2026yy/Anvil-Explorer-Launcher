@@ -37,6 +37,7 @@ const api = {
   pickDir: () => ipcRenderer.invoke('dialog:pickDir'),
 
   launch: (instanceId) => ipcRenderer.invoke('launch:start', instanceId),
+  launchState: () => ipcRenderer.invoke('launch:state'),
 
 
   // 微软正版登录
@@ -76,6 +77,9 @@ const api = {
   linkReset: () => ipcRenderer.invoke('link:reset'),
   linkLog: () => ipcRenderer.invoke('link:log'),
   linkStop: () => ipcRenderer.invoke('link:stop'),
+  linkKernel: (k) => ipcRenderer.invoke('link:kernel', k),
+  linkDiag: () => ipcRenderer.invoke('link:diag'),
+  appChangelog: () => ipcRenderer.invoke('app:changelog'),
   onLinkLog: (cb) => ipcRenderer.on('link:log', (e, d) => cb(d)),
   onContentIcons: (cb) => ipcRenderer.on('content:icons', (e, d) => cb(d)),
 
@@ -106,6 +110,7 @@ const api = {
   onLaunchLog: (cb) => ipcRenderer.on('launch:log', (e, d) => cb(d)),
   onLaunchCrash: (cb) => ipcRenderer.on('launch:crash', (e, d) => cb(d)),
   onLaunchProgress: (cb) => ipcRenderer.on('launch:progress', (e, d) => cb(d)),
+  onLaunchState: (cb) => ipcRenderer.on('launch:state', (e, d) => cb(d)),
 };
 
 contextBridge.exposeInMainWorld('ael', api);

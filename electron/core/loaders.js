@@ -4,6 +4,7 @@ const path = require('path');
 const net = require('./net');
 const installer = require('./install');
 const javaUtil = require('./java');
+const javaauto = require('./javaauto');
 
 const FABRIC = 'https://meta.fabricmc.net/v2';
 const QUILT = 'https://meta.quiltmc.org/v3';
@@ -115,21 +116,38 @@ async function resolveJava(configured, major = 17) {
   throw new Error(`没有可用的 Java ${major}：装这个加载器要用 Java ${major}，请到「设置 → Java 运行时」里选一个（内置的 8/17/21/25 都能直接启用），装好后再点一次安装`);
 }
 
-/** 装 Forge / NeoForge 该用哪个 Java：1.20.5 之后是 21，1.17~1.20.4 是 17，1.16 及更早是 8 */
+/** 装 Forge / NeoForge 该用哪个 Java：统一走 javaauto 的规则，避免两套逻辑各算各的 */
 function javaMajorFor(gameVersion) {
-  const m = String(gameVersion || '').match(/^1\.(\d+)(?:\.(\d+))?/);
-  if (!m) return 21;
-  const minor = Number(m[1]);
-  const patch = Number(m[2] || 0);
-  if (minor >= 21) return 21;
-  if (minor === 20) return patch >= 5 ? 21 : 17;
-  if (minor >= 17) return 17;
-  return 8;
+  return javaauto.majorFor(gameVersion);
+}
+
+/**
+ * 老版 Forge installer（1.12.2 及更早）会检查目标目录里有没有 launcher_profiles.json，
+ * 没有就直接退出（屏幕上一行 "There is no launcher_profiles.json"）。
+ * HMCL / PCL 都是先塞一个空壳进去，这里照做：只在缺失时创建，绝不覆盖用户的。
+ */
+function ensureLauncherProfiles(gameDir, onLog = () => {}) {
+  const f = path.join(gameDir, 'launcher_profiles.json');
+  if (fs.existsSync(f)) return false;
+  fs.mkdirSync(gameDir, { recursive: true });
+  const shell = {
+    profiles: {},
+    settings: { enableSnapshots: false, enableAdvanced: false, keepLauncherOpen: false, showMenu: false, showGameLog: false, soundOn: false },
+    version: 3,
+    analyticsToken: '',
+    analyticsFailCount: 0,
+    selectedProfile: '',
+    clientToken: '',
+  };
+  fs.writeFileSync(f, JSON.stringify(shell, null, 2), 'utf8');
+  onLog('已放置 launcher_profiles.json（老版 Forge 安装器需要它才肯装）');
+  return true;
 }
 
 function runInstaller(javaPath, installerJar, gameDir, onLog, signal) {
   return new Promise((resolve, reject) => {
     const { spawn } = require('child_process');
+    try { ensureLauncherProfiles(gameDir, onLog); } catch {}
     onLog('正在运行 Forge installer（第一次安装会比较久）');
     const child = spawn(javaPath, ['-jar', installerJar, '--installClient', gameDir], {
       cwd: path.dirname(installerJar),
@@ -277,4 +295,4 @@ async function install(o) {
   throw new Error(`未知的加载器：${o.kind}`);
 }
 
-module.exports = { install, listLoaderVersions, LOADER_LABEL };
+module.exports = { ensureLauncherProfiles, install, listLoaderVersions, LOADER_LABEL };

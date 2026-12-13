@@ -189,16 +189,31 @@ async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () 
   return binOf(dir) || path.join(dir, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
 }
 
+/** 从「1.20.1」「26.1.2」「fabric-loader-0.15.11-1.20.1」这类字符串里挑出 MC 版本段 */
+function pickVersionToken(mcVersion) {
+  const v = String(mcVersion || '');
+  const looksMc = (t) => { const a = Number(t.split('.')[0]); return a === 1 || a >= 20; };
+  const m = v.match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (m && looksMc(m[0])) return m[0];
+  const toks = v.match(/\d+\.\d+(?:\.\d+)?/g) || [];
+  return toks.find((t) => t.startsWith('1.')) || toks.find(looksMc) || '';
+}
+
 /** 按 MC 版本推需要的 Java 大版本（和官方 launcher 的规则一致） */
 function majorFor(mcVersion) {
-  const v = String(mcVersion || '');
-  const m = v.match(/^(\d+)\.(\d+)/);
+  const picked = pickVersionToken(mcVersion);
+  const m = picked && picked.match(/^(\d+)\.(\d+)/);
   if (!m) return 17;
   const a = Number(m[1]);
   const b = Number(m[2]);
+  // 2025 起换成了年份式版本号（25.x / 26.x，如 26.1.2）。
+  // 这里给的是「最低能用」的猜测：21。真正该用哪个 Java 由版本 JSON 的 javaVersion 说了算；
+  // JSON 没写时，调用方会对年份式版本优先挑本机最高的一份 Java（内置的 25 才排得上用场）。
+  // 以前这里只认 1.x，26.x 会一路掉到 return 8，拿 Java 8 去启动会直接崩。
+  if (a > 1) return 21;
   if (a >= 1 && b >= 20) {
     // 1.20.5 起要 21；1.20.0~1.20.4 用 17
-    const parts = v.split('.').map((x) => parseInt(x, 10)).filter((x) => !Number.isNaN(x));
+    const parts = picked.split('.').map((x) => parseInt(x, 10)).filter((x) => !Number.isNaN(x));
     if (parts[1] === 20 && (parts[2] || 0) >= 5) return 21;
     if (parts[1] >= 21) return 21;
     return 17;
@@ -208,4 +223,10 @@ function majorFor(mcVersion) {
   return 8;
 }
 
-module.exports = { ensure, installed, majorFor, jreRoot, platform, vendorDirs, bundledArchive, binOf };
+/** 年份式版本号（25.x / 26.x）：这类版本没有稳定文档，选 Java 时偏向本机最新的一份 */
+function isYearBased(mcVersion) {
+  const picked = pickVersionToken(mcVersion);
+  return !!picked && Number(picked.split('.')[0]) >= 25;
+}
+
+module.exports = { ensure, installed, majorFor, isYearBased, jreRoot, platform, vendorDirs, bundledArchive, binOf };

@@ -51,6 +51,10 @@ export function renderVersions(data, ctx) {
   }
 
   function buildCard(inst) {
+    // 实例名常常就是版本号（"1.16.5"），再在下面重复一遍就成了 "1.16.5 / 1.16.5 · 原版"
+    const nameIsVersion = !inst.name || inst.name === inst.version;
+    const loaderBit = `${inst.loader === 'vanilla' ? '原版' : inst.loader}${inst.loaderVersion ? ' ' + inst.loaderVersion : ''}`;
+    const metaBits = [nameIsVersion ? '' : inst.version, loaderBit, `${inst.modCount || 0} 个模组`].filter(Boolean);
     const card = document.createElement('div');
     card.className = `card ${inst.id === state.config.selectedInstance ? 'selected' : ''}`;
     card.innerHTML = `
@@ -60,7 +64,7 @@ export function renderVersions(data, ctx) {
         : typeBlock(inst)}</div>
       <div style="flex:1;min-width:0">
         <div class="card-title">${inst.name}</div>
-        <div class="meta-line">${inst.version} · ${inst.loader === 'vanilla' ? '原版' : inst.loader}${inst.loaderVersion ? ' ' + inst.loaderVersion : ''} · ${inst.modCount || 0} 个模组</div>
+        <div class="meta-line">${metaBits.join(' · ')}</div>
       </div>`;
     if (inst.id === state.config.selectedInstance) card.querySelector('.acc-radio').style.cssText =
       'background:#111;border-color:#111';

@@ -62,12 +62,25 @@ export function navigate(page, data = null) {
   state.cleanups = [];
   renderNav();
 
+  // 切页面时把还开着的弹窗一起收掉：以前看完诊断直接点「下载」，
+  // 日志弹窗会一直盖在新页面上
+  const mr = document.getElementById('modal-root');
+  if (mr) { mr.classList.remove('on'); mr.innerHTML = ''; }
+
   const stage = document.getElementById('stage');
   stage.innerHTML = '';
   const fn = VIEWS[page] || VIEWS.start;
   const node = fn(data, { navigate, toast, cleanup: (f) => state.cleanups.push(f) });
-  if (Array.isArray(node)) node.forEach((n) => n && stage.appendChild(n));
-  else if (node) stage.appendChild(node);
+  const next = (Array.isArray(node) ? node : [node]).filter(Boolean);
+  for (const n of next) {
+    stage.appendChild(n);
+    // 新页面进场：淡入 + 轻微上滑。只动透明度和位移，不触发布局
+    n.classList.add('stage-enter');
+    const settle = () => n.classList.remove('stage-enter');
+    n.addEventListener('animationend', settle, { once: true });
+    // 动画事件在某些环境（掉帧、窗口失焦、无 GPU）里可能不派发，兜底摘掉，别让状态挂着
+    setTimeout(settle, 420);
+  }
 }
 
 export async function refresh(field) {

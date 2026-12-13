@@ -129,7 +129,19 @@ async function detect(extra = []) {
     try {
       const r = await probe(exe);
       if (!r) continue;
-      const key = `${r.version}-${r.path}`;
+      // 同一个 java 会从 JAVA_HOME、PATH、Program Files、启动器目录等多个候选里反复出现，
+      // 用 realpath 归一化后再去重，否则设置页会列出 5 行一模一样的“本机 Java 11”
+      let real = r.path;
+      // 裸命令名（PATH 里的 java）先自己查一遍 PATH，否则它和 /usr/bin/java 会被当成两个
+      if (!String(real).includes(path.sep) && !String(real).includes('/')) {
+        for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+          const cand = path.join(dir, String(real));
+          try { if (fs.existsSync(cand)) { real = cand; break; } } catch {}
+        }
+      }
+      try { real = fs.realpathSync(real); } catch {}
+      r.path = real;
+      const key = String(real).toLowerCase();
       if (!seen.has(key)) {
         // 标记来源，设置页能看出是启动器自己装的还是系统里的
         r.source = /[\\/]java[\\/]jre-\d+[\\/]/i.test(r.path) ? 'launcher' : 'system';

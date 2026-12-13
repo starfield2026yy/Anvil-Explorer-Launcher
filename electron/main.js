@@ -1,5 +1,5 @@
 // AEL 主进程：窗口、本地资源服务、IPC、启动编排
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -23,10 +23,13 @@ const modpack = require('./core/modpack');
 const LOADER_LABEL = loaders.LOADER_LABEL;
 const auth = require('./core/auth');
 const terracotta = require('./core/terracotta');
+const linkdiag = require('./core/linkdiag');
 const jarmeta = require('./core/jarmeta');
 const inputFix = require('./core/input');
 const skinpack = require('./core/skinpack');
 const exportpack = require('./core/exportpack');
+const uuidMigrate = require('./core/uuidmigrate');
+const mediapath = require('./core/mediapath');
 
 const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
@@ -35,6 +38,14 @@ const RENDERER = path.join(ROOT, 'renderer');
 let win = null;
 let store = null;
 let httpServer = null;
+
+// 启动状态：渲染层靠它决定按钮长什么样。
+// launching = 已经点了、进程还没出来；running = 游戏窗口已经出来了；idle = 没有游戏在跑
+let launchState = { state: 'idle' };
+function publishLaunchState(next) {
+  launchState = { since: Date.now(), ...next };
+  try { if (win && !win.isDestroyed()) win.webContents.send('launch:state', launchState); } catch {}
+}
 
 /* ---------------- 配置 ---------------- */
 
@@ -197,9 +208,20 @@ function contentDir(instanceId) {
   return (store.get('versionIsolation') || isModpackInstance(id)) ? instanceDir(id) : gameDir();
 }
 
+/**
+ * 离线 UUID = Java 的 UUID.nameUUIDFromBytes("OfflinePlayer:<name>".getBytes(UTF_8))
+ * MD5 之后还要改两个字节，否则和 HMCL / PCL / 原版服务端算出来的不是同一个：
+ *   b[6] = (b[6] & 0x0f) | 0x30  —— 版本号 v3
+ *   b[8] = (b[8] & 0x3f) | 0x80  —— IETF 变体 10xx
+ * 少了这一步，同一个存档里的 playerdata/<uuid>.dat 就对不上，
+ * 换启动器打开会变成“新玩家”，背包、坐标、成就全没了。
+ */
 function offlineUuid(name) {
-  const h = crypto.createHash('md5').update(`OfflinePlayer:${name}`, 'utf8').digest('hex');
-  return [h.slice(0, 4), h.slice(4, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16)].join('-');
+  const b = crypto.createHash('md5').update(`OfflinePlayer:${name}`, 'utf8').digest();
+  b[6] = (b[6] & 0x0f) | 0x30;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString('hex');
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
 }
 
 function toDataUrl(file) {
@@ -217,6 +239,21 @@ function writeMedia(kind, srcPath) {
   return dest;
 }
 
+// 实例的 mods 目录：命名空间跟着内容安装走（版本隔离 / 整合包实例各自独立），
+// 不然「N 个模组」永远数到 0
+function instanceModsDir(id) {
+  const base = (store.get('versionIsolation') || isModpackInstance(id)) ? instanceDir(id) : gameDir();
+  return path.join(base, 'mods');
+}
+
+function countMods(id) {
+  try {
+    return fs.readdirSync(instanceModsDir(id))
+      .filter((f) => /\.jar(\.disabled)?$/i.test(f) && !f.startsWith('.'))
+      .length;
+  } catch { return 0; }
+}
+
 function readInstances() {
   const dir = gameDir();
   const out = [];
@@ -224,14 +261,123 @@ function readInstances() {
     for (const name of fs.readdirSync(path.join(dir, 'versions'))) {
       const metaPath = path.join(dir, 'versions', name, 'ael.json');
       if (fs.existsSync(metaPath)) {
-        try { out.push({ id: name, ...JSON.parse(fs.readFileSync(metaPath, 'utf8')) }); } catch {}
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+          // ael.json 里没有 modCount 这个字段，以前没人写，界面就一直显示 0；
+          // 现在每次读实例时直接数磁盘上的 jar
+          out.push({ id: name, ...meta, modCount: countMods(name) });
+        } catch {}
       }
     }
   } catch {}
   return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-function accounts() { return store.get('accounts', []); }
+// ---- 凭据加密 ----------------------------------------------------------
+// accessToken / refreshToken 原来在 config.json 里是明文，谁拿到这个文件谁就是这个号。
+// Electron 自带 safeStorage：Windows 走 DPAPI（跟着当前用户账户），macOS 走 Keychain。
+// 落盘时加密成 "enc:v1:<base64>"，读盘时解回明文；系统不支持时退回明文，至少不炸。
+const SECRET_FIELDS = ['accessToken', 'refreshToken'];
+const ENC_PREFIX = 'enc:v1:';
+
+function secretAvailable() {
+  try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
+}
+
+function sealSecret(v) {
+  if (!v || typeof v !== 'string' || v.startsWith(ENC_PREFIX)) return v;
+  if (!secretAvailable()) return v;
+  try { return ENC_PREFIX + safeStorage.encryptString(v).toString('base64'); } catch { return v; }
+}
+
+function openSecret(v) {
+  if (typeof v !== 'string' || !v.startsWith(ENC_PREFIX)) return v;
+  try { return safeStorage.decryptString(Buffer.from(v.slice(ENC_PREFIX.length), 'base64')); } catch { return ''; }
+}
+
+/** 写盘用：把凭据字段加密后存 */
+function saveAccounts(list) {
+  const safe = (list || []).map((a) => {
+    const o = { ...a };
+    for (const k of Object.keys(o)) if (k.startsWith('_')) delete o[k];
+    for (const f of SECRET_FIELDS) if (o[f]) o[f] = sealSecret(String(o[f]));
+    return o;
+  });
+  store.set('accounts', safe);
+  return list;
+}
+
+/**
+ * 内存里用的账号永远带明文 token。
+ * 密文解不开（换了 Windows 用户 / 从别的电脑拷了配置，DPAPI 的密钥跟着用户走）时，
+ * 打一个 _locked 标记 —— 不然 token 变空串，报出去就是「微软登录已失效」，
+ * 玩家会以为号被封了。调用方看到 _locked 要报「凭据在本机解不开，请重新登录」。
+ */
+function accounts() {
+  return (store.get('accounts', []) || []).map((a) => {
+    const o = { ...a };
+    for (const f of SECRET_FIELDS) {
+      if (!o[f]) continue;
+      const raw = String(o[f]);
+      const plain = openSecret(raw);
+      if (plain === '' && raw.startsWith(ENC_PREFIX)) o._locked = true;
+      o[f] = plain;
+    }
+    o._skinBundled = isBundledSkinPath(o.skinPath);
+    return o;
+  });
+}
+
+/** 是不是启动器自带的默认皮肤（判定见 core/mediapath.js） */
+function isBundledSkinPath(p) {
+  return mediapath.isBundled(p, ASSETS);
+}
+
+const LOCKED_MSG = '这个账号的登录凭据在本机解不开（通常是换了 Windows 用户，或从别的电脑拷了配置），请重新登录一次';
+
+/**
+ * 用户选的皮肤/披风可能在任何地方（下载目录、临时目录）。
+ * 直接把这个绝对路径记进 config.json，过几天文件被清理，皮肤就静默失效了。
+ * 所以凡是外部文件，一律复制进 <数据目录>/media/skins，只记这份。
+ */
+/**
+ * 启动时整理一遍账号的皮肤/披风路径：
+ * - 文件还在、但放在数据目录外面（下载目录、/tmp 之类）→ 复制进 media/，以后就稳了
+ * - 文件已经没了 → 保留原路径不动，界面会标红「皮肤文件缺失」，让玩家自己重选
+ *   （这里不能顺手改成默认皮肤，那才是真正的静默失效）
+ * @returns {number} 收编了多少个文件
+ */
+function normalizeMediaPaths() {
+  const list = accounts();
+  let fixed = 0;
+  for (const a of list) {
+    for (const [field, kind, tag] of [['skinPath', 'skins', 'skin'], ['capePath', 'capes', 'cape']]) {
+      const p = a[field];
+      if (!p || !fs.existsSync(p)) continue;
+      // 启动器自带的默认皮肤本来就该留在包里，复制出来反而会被当成“用户自选皮肤”
+      if (isBundledSkinPath(p)) continue;
+      let inside = false;
+      try { inside = path.resolve(p).toLowerCase().startsWith(path.resolve(path.join(userRoot(), 'media', kind)).toLowerCase() + path.sep); } catch {}
+      if (inside) continue;
+      const dest = adoptFile(p, kind, `${tag}-${String(a.id || a.name || 'acc').slice(0, 16)}${path.extname(p) || '.png'}`);
+      if (dest && dest !== p) { a[field] = dest; fixed++; }
+    }
+  }
+  if (fixed) saveAccounts(list);
+  return fixed;
+}
+
+function adoptFile(src, kind = 'skins', preferName = '') {
+  if (!src || !fs.existsSync(src)) return src;
+  const base = path.join(userRoot(), 'media', kind);
+  try { if (path.resolve(path.dirname(src)) === path.resolve(base)) return src; } catch {}
+  try {
+    fs.mkdirSync(base, { recursive: true });
+    const dest = path.join(base, preferName || `${Date.now()}-${path.basename(src)}`);
+    if (path.resolve(src) !== path.resolve(dest)) fs.copyFileSync(src, dest);
+    return dest;
+  } catch { return src; }
+}
 
 /**
  * 读取皮肤并规范化成原版客户端认的尺寸。
@@ -281,7 +427,7 @@ function normalizeSkinFile(acc) {
     const idx = list.findIndex((a) => a.id === acc.id);
     if (idx >= 0) {
       list[idx] = { ...list[idx], skinPath: file };
-      store.set('accounts', list);
+      saveAccounts(list);
     }
   } catch {}
   return shrunk;
@@ -339,7 +485,7 @@ function registerIpc() {
     return {
       version: app.getVersion(),
       license: 'AGPL-3.0-only',
-      config: { ...store.get(), msClientId: msClientRes().id, msClientIdSource: msClientRes().source },
+      config: (() => { const c = { ...store.get() }; delete c.accounts; return { ...c, msClientId: msClientRes().id, msClientIdSource: msClientRes().source }; })(),
       wallpapers,
       accounts: accounts(),
       instances: readInstances(),
@@ -401,14 +547,14 @@ function registerIpc() {
       createdAt: Date.now(),
     };
     list.push(acc);
-    store.set('accounts', list);
+    saveAccounts(list);
     if (!store.get('selectedAccount')) store.set('selectedAccount', acc.id);
     return acc;
   });
 
   ipcMain.handle('accounts:remove', (e, id) => {
     const list = accounts().filter((a) => a.id !== id);
-    store.set('accounts', list);
+    saveAccounts(list);
     if (store.get('selectedAccount') === id) store.set('selectedAccount', list[0] ? list[0].id : '');
     return list;
   });
@@ -439,8 +585,12 @@ function registerIpc() {
   });
 
   ipcMain.handle('accounts:update', (e, id, patch) => {
-    const list = accounts().map((a) => (a.id === id ? { ...a, ...patch } : a));
-    store.set('accounts', list);
+    const p = { ...patch };
+    // 皮肤/披风落到数据目录里再记路径，别把外部临时路径写进配置
+    if (p.skinPath) p.skinPath = adoptFile(p.skinPath, 'skins', `skin-${id}.png`);
+    if (p.capePath) p.capePath = adoptFile(p.capePath, 'capes', `cape-${id}.png`);
+    const list = accounts().map((a) => (a.id === id ? { ...a, ...p } : a));
+    saveAccounts(list);
     return list.find((a) => a.id === id);
   });
 
@@ -708,11 +858,11 @@ function registerIpc() {
       // 同一账号重复登录，覆盖旧凭据
       const idx = list.findIndex((a) => a.uuid === acc.uuid);
       list[idx] = { ...list[idx], ...acc, id: list[idx].id };
-      store.set('accounts', list);
+      saveAccounts(list);
       return { account: list[idx], updated: true };
     }
     list.push(acc);
-    store.set('accounts', list);
+    saveAccounts(list);
     if (!store.get('selectedAccount')) store.set('selectedAccount', acc.id);
     return { account: acc };
   });
@@ -721,6 +871,7 @@ function registerIpc() {
     const list = accounts();
     const acc = list.find((a) => a.id === id);
     if (!acc || acc.type !== 'microsoft') throw new Error('不是微软账号');
+    if (acc._locked) throw new Error(LOCKED_MSG);
     const fresh = await auth.ensureFresh(acc);
     if (fresh.skinUrl) {
       try {
@@ -729,7 +880,7 @@ function registerIpc() {
         fresh.skinPath = dest;
       } catch {}
     }
-    store.set('accounts', list.map((a) => (a.id === id ? fresh : a)));
+    saveAccounts(list.map((a) => (a.id === id ? fresh : a)));
     return fresh;
   });
 
@@ -746,7 +897,7 @@ function registerIpc() {
     await auth.uploadSkin(fresh, r.filePaths[0], variant || acc.variant || 'classic');
     const saved = writeMedia('skins', r.filePaths[0]);
     const list = accounts().map((a) => (a.id === id ? { ...a, skinPath: saved } : a));
-    store.set('accounts', list);
+    saveAccounts(list);
     return { path: saved, dataUrl: toDataUrl(saved) };
   });
 
@@ -986,42 +1137,75 @@ function registerIpc() {
   /* ---------------- 陶瓦联机 ---------------- */
 
   const linkRoot = () => path.join(userRoot(), 'terracotta');
+  const linkKernel = () => terracotta.kernelOf(store.get('terracottaKernel') || terracotta.DEFAULT_KERNEL);
 
   ipcMain.handle('link:prepare', async () => {
     const log = (t) => { try { win.webContents.send('link:log', { text: t }); } catch {} };
-    const port = await terracotta.start(linkRoot(), log);
-    return { port, meta: await terracotta.meta(port), state: await terracotta.state(port), attribution: terracotta.ATTR };
+    const kernel = linkKernel();
+    const port = await terracotta.start(linkRoot(), kernel, log);
+    return { port, kernel, kernels: terracotta.KERNELS, meta: await terracotta.meta(port), state: await terracotta.state(port), attribution: terracotta.ATTR };
   });
 
   ipcMain.handle('link:state', async () => {
-    const port = await terracotta.start(linkRoot());
+    const port = await terracotta.start(linkRoot(), linkKernel());
     return terracotta.state(port);
   });
 
   ipcMain.handle('link:host', async (e, { player, room, nodes }) => {
-    const port = await terracotta.start(linkRoot());
+    const port = await terracotta.start(linkRoot(), linkKernel());
     await terracotta.hostRoom(port, { player, room, nodes });
     return terracotta.state(port);
   });
 
   ipcMain.handle('link:join', async (e, { player, room }) => {
-    const port = await terracotta.start(linkRoot());
+    const port = await terracotta.start(linkRoot(), linkKernel());
     await terracotta.joinRoom(port, { player, room });
     return terracotta.state(port);
   });
 
   ipcMain.handle('link:reset', async () => {
-    const port = await terracotta.start(linkRoot());
+    const port = await terracotta.start(linkRoot(), linkKernel());
     await terracotta.reset(port);
     return terracotta.state(port);
   });
 
   ipcMain.handle('link:log', async () => {
-    const port = await terracotta.start(linkRoot());
+    const port = await terracotta.start(linkRoot(), linkKernel());
     return terracotta.log(port);
   });
 
   ipcMain.handle('link:stop', async () => { await terracotta.shutdown(); return true; });
+
+  // 更新日志：直接读随包附带的 CHANGELOG.md，不依赖 GitHub 上那份 README 有没有同步
+  ipcMain.handle('app:changelog', async () => {
+    const cands = [
+      path.join(__dirname, '..', 'CHANGELOG.md'),
+      path.join(process.resourcesPath || '', 'CHANGELOG.md'),
+      path.join(app.getAppPath ? app.getAppPath() : '', 'CHANGELOG.md'),
+    ];
+    for (const p of cands) {
+      try {
+        if (p && fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
+      } catch {}
+    }
+    return '';
+  });
+
+  // 联机自检：内核版本 / 虚拟网卡 / 公共节点 / 内核日志，四件事摆一起，
+  // 把"启动器的问题"和"陶瓦内核或系统的问题"分开，不用用户自己开 cmd
+  ipcMain.handle('link:diag', async () => {
+    let port = 0, meta = null;
+    try { port = await terracotta.start(linkRoot(), linkKernel()); meta = await terracotta.meta(port); } catch {}
+    return linkdiag.diag({ userData: linkRoot(), port, kernel: linkKernel(), meta });
+  });
+
+  // 切换联机内核版本：0.4.2 砍掉了旧房间格式，和 FCL/PCL2CE 联不上，能随时退回 0.4.1
+  ipcMain.handle('link:kernel', async (e, kernel) => {
+    const k = terracotta.kernelOf(kernel);
+    store.set('terracottaKernel', k);
+    await terracotta.shutdown();
+    return { kernel: k, kernels: terracotta.KERNELS };
+  });
 
   ipcMain.handle('instances:list', () => readInstances());
 
@@ -1112,7 +1296,7 @@ function registerIpc() {
       properties: ['openFile'],
     });
     if (r.canceled || !r.filePaths[0]) return null;
-    const dest = terracotta.importKernel(userRoot(), r.filePaths[0]);
+    const dest = terracotta.importKernel(userRoot(), r.filePaths[0], linkKernel());
     return { path: dest };
   });
 
@@ -1131,7 +1315,7 @@ function registerIpc() {
         major = (json.javaVersion && json.javaVersion.majorVersion) || null;
       } catch {}
     }
-    if (!major) major = javaauto.majorFor(payload.gameVersion || (payload.instanceId || '').replace(/^.*?(\d+\.\d+(?:\.\d+)?).*$/, '$1') || '1.20');
+    if (!major) major = javaauto.majorFor(payload.gameVersion || payload.instanceId || '1.20');
 
     // 用户已经指定过 Java（全局或这个实例）就直接认它，别再弹“没有 Java”
     const inst = payload.instanceId ? (readInstances().find((i) => i.id === payload.instanceId) || {}) : {};
@@ -1339,7 +1523,20 @@ function registerIpc() {
   });
 
   // 启动
+  // 状态机：idle → launching（点了就亮，转圈）→ running（游戏窗口出来了）→ idle（进程退出）
+  // 以前点一下按钮立刻变回原样，玩家以为没反应，只能再点一次
   ipcMain.handle('launch:start', async (e, instanceId) => {
+    try {
+      return await doLaunch(instanceId);
+    } catch (err) {
+      publishLaunchState({ state: 'idle' });
+      throw err;
+    }
+  });
+
+  ipcMain.handle('launch:state', async () => launchState || { state: 'idle' });
+
+  async function doLaunch(instanceId) {
     // 启动日志实时落盘：诊断面板要能直接看到 JVM 与注入器的输出（
     // authlib-injector 会把 "Authentication server"、patch 失败等写到 stdout）
     const launchLogFile = path.join(userRoot(), 'logs', 'launch-latest.log');
@@ -1352,21 +1549,27 @@ function registerIpc() {
       try { fs.appendFileSync(launchLogFile, pendingLog.join('\n') + '\n'); } catch {}
       pendingLog = [];
     };
+    // 启动过程中挂一个观察者：从 JVM 输出里判断游戏窗口到底出来没有
+    let logTail = null;
     const log = (t) => {
       try { win.webContents.send('launch:log', { text: t }); } catch {}
+      if (logTail) { try { logTail(t); } catch {} }
       pendingLog.push(`[${new Date().toISOString()}] ${t}`);
       if (!flushTimer) flushTimer = setTimeout(flushLog, 400);
     };
     const id = instanceId || store.get('selectedInstance');
     if (!id) throw new Error('请先选择一个实例');
+    // 点了就先亮起来：鉴权、找 Java、解 natives 都在这一段，可能要好几秒
+    publishLaunchState({ state: 'launching', instanceId: id, pid: 0 });
     const instMeta = readInstances().find((i) => i.id === id) || {};
     const accId = instMeta.accountId || store.get('selectedAccount');
     let acc = accounts().find((a) => a.id === accId);
     if (!acc) throw new Error('请先添加或选择一个账号');
     if (acc.type === 'microsoft') {
+      if (acc._locked) throw new Error(LOCKED_MSG);
       try {
         acc = await auth.ensureFresh(acc);
-        store.set('accounts', accounts().map((a) => (a.id === acc.id ? acc : a)));
+        saveAccounts(accounts().map((a) => (a.id === acc.id ? acc : a)));
       } catch (err) {
         throw new Error('微软登录已失效，请重新登录：' + err.message);
       }
@@ -1404,26 +1607,43 @@ function registerIpc() {
         // 兜底：把皮肤写成本地资源包，注入不生效时也能看到自己的皮肤。
         // 两个候选目录都写：版本隔离开关、实例 id 与游戏实际 cwd 三者只要对不上，
         // 包就会落在游戏读不到的目录里（上一版就是这么“写成功但没生效”的）
-        try {
-          const targets = [instanceDir(id), gameDir()];
-          for (const root of targets) {
-            try {
-              const r = skinpack.ensure(root, png);
-              skinLog(`本地皮肤资源包 → ${r.path}（${r.size} 字节 / ${r.entries} 项，options.txt ${r.optionsCreated ? '新建' : '已更新'}）`);
-            } catch (err) {
-              skinLog(`本地皮肤资源包写入失败（${root}）：${err.message}`);
-            }
-          }
-        } catch (err) {
-          skinLog('本地皮肤资源包处理失败：' + err.message);
-        }
-        // 40 秒后自检：一次 profile 请求都没有，说明注入器根本没拦住客户端
-        setTimeout(() => {
+        if (!png) {
+          // 皮肤图片读不到：界面上已经标红「皮肤文件缺失」，这里再刷两行同样的错只是噪音
+          skinLog('没有可用的皮肤图片，跳过资源包写入（界面已提示皮肤缺失）');
+        } else {
           try {
-            const n = ygg.hits();
-            skinLog(n ? `游戏已请求 profile ${n} 次，皮肤信息已下发` : '40 秒内没有任何 profile 请求：注入器没拦住客户端（设置页 → 全局游戏设置 → 皮肤诊断 可以看注入器日志）');
-          } catch {}
-        }, 40000);
+            const targets = [instanceDir(id), gameDir()];
+            for (const root of targets) {
+              try {
+                const r = skinpack.ensure(root, png);
+                skinLog(`本地皮肤资源包 → ${r.path}（${r.size} 字节 / ${r.entries} 项，options.txt ${r.optionsCreated ? '新建' : '已更新'}）`);
+              } catch (err) {
+                skinLog(`本地皮肤资源包写入失败（${root}）：${err.message}`);
+              }
+            }
+          } catch (err) {
+            skinLog('本地皮肤资源包处理失败：' + err.message);
+          }
+        }
+        // 40 秒后自检：一次 profile 请求都没有，说明注入器可能没拦住客户端。
+        // 两个前提：① 真的设了自定义皮肤（没设皮肤本来就不必发请求）；
+        //          ② 版本是 1.17+（1.16.5 及更早的离线客户端根本不发 profile 请求，
+        //             皮肤靠的是 AEL-Skin.zip 资源包，这时报“注入器没拦住”是指向错了）
+        const mcVer = String(instMeta.version || '');
+        const mcMinor = (mcVer.match(/^1\.(\d+)/) || [])[1];
+        const packOnly = mcMinor !== undefined && Number(mcMinor) <= 16;
+        const watchSkin = !!(png && acc.skinPath && !isBundledSkinPath(acc.skinPath));
+        if (watchSkin && packOnly) {
+          skinLog(`${mcVer} 的离线客户端不发 profile 请求，皮肤走本地资源包，跳过注入自检`);
+        } else if (watchSkin) {
+          setTimeout(() => {
+            try {
+              const n = ygg.hits();
+              if (n) skinLog(`游戏已请求 profile ${n} 次，皮肤信息已下发`);
+              else skinLog('40 秒内没有收到 profile 请求：注入器可能没拦住客户端，也可能这一版靠资源包就够了（设置页 → 全局游戏设置 → 皮肤诊断 可看注入器日志）');
+            } catch {}
+          }, 40000);
+        }
         const jar = await skinCore.ensureAuthlibInjector(path.join(userRoot(), 'plugins'), log);
         if (jar && fs.existsSync(jar)) {
           // 注意：spawn 不经过 shell，引号会原样传给 JVM 导致“Error opening zip file”，这里不能加引号
@@ -1464,6 +1684,24 @@ function registerIpc() {
         onProgress: (p, text) => { try { win.webContents.send('launch:progress', { p, text }); } catch {} },
         onLog: log,
       });
+      // 窗口出现的判定：GL 上下文建好、窗口创建、声音引擎起来，任何一条都算
+      // （原版 1.13+ 一定会打 "Backend library: LWJGL" 和 "Created: … minecraft window"）
+      let windowSeen = false;
+      let watchdog = null;
+      const markRunning = () => {
+        if (windowSeen) return;
+        windowSeen = true;
+        if (watchdog) clearTimeout(watchdog);
+        logTail = null;
+        publishLaunchState({ state: 'running', instanceId: id, pid: res.pid });
+      };
+      const WIN_RE = /(Backend library: LWJGL|minecraft window|Sound engine started|OpenAL initialized)/i;
+      logTail = (t) => { if (WIN_RE.test(t)) markRunning(); };
+      // 兜底：有些加载器/整合包不打印这几行，进程活着 90 秒就当窗口已经出来了
+      watchdog = setTimeout(() => {
+        try { if (res.process.exitCode === null) markRunning(); } catch {}
+      }, 90000);
+
       // 本地 Yggdrasil 必须活到游戏进程结束：authlib-injector 是 JVM 起来之后
       // 才去拉 metadata 的，spawn 完就关服务会直接 Connection refused
       try {
@@ -1473,15 +1711,24 @@ function registerIpc() {
       // 游戏进程非正常退出：把最后几十行日志甩给界面，别只默默消失
       try {
         res.process.once('exit', (code) => {
+          if (watchdog) clearTimeout(watchdog);
+          logTail = null;
           flushLog();
+          // 玩家关掉游戏窗口也是走这里：按钮回到「启动」
+          publishLaunchState({ state: 'idle', instanceId: id, pid: res.pid, code, wasRunning: windowSeen });
           try {
             fs.appendFileSync(launchLogFile, `\n=== 退出码 ${code} ===\n启动命令：${res.args.join(' ')}\n\n${res.tail()}\n`);
           } catch {}
-          if (code !== 0) {
+          // 只有「从头到尾没见到窗口」才算启动失败。玩家从主菜单里关掉游戏、
+          // 或者直接 kill 掉，也常常是非 0 退出码，那不该弹一整屏 Java 堆栈
+          if (code !== 0 && !windowSeen) {
             try { win.webContents.send('launch:crash', { code, tail: res.tail() }); } catch {}
           }
         });
         res.process.once('error', (err) => {
+          if (watchdog) clearTimeout(watchdog);
+          logTail = null;
+          publishLaunchState({ state: 'idle', instanceId: id, code: -1 });
           try { win.webContents.send('launch:crash', { code: -1, tail: 'JVM 启动失败：' + err.message }); } catch {}
         });
       } catch {}
@@ -1497,7 +1744,7 @@ function registerIpc() {
       // 没成功交给子进程时才立刻收摊，避免端口泄漏
       if (!keepYgg && ygg) { try { ygg.close(); } catch {} }
     }
-  });
+  }
 }
 
 function msClientRes() { return clientid.resolve((k) => store.get(k)); }
@@ -1547,6 +1794,12 @@ function createWindow(port) {
 app.whenReady().then(async () => {
   store = new Store(path.join(userRoot(), 'config.json'), DEFAULTS);
   fs.mkdirSync(path.join(userRoot(), 'media'), { recursive: true });
+  // 修好 offlineUuid 之后，旧账号库里的错误 UUID 必须一起改过来
+  try { normalizeMediaPaths(); } catch (e) { console.log('[ael] 皮肤路径整理失败：' + e.message); }
+  try {
+    const moved = uuidMigrate.run({ accounts, saveAccounts, offlineUuid, gameDir });
+    if (moved) console.log(`[ael] 离线 UUID 迁移：改名 ${moved} 个玩家数据文件`);
+  } catch (e) { console.log('[ael] UUID 迁移失败：' + e.message); }
   registerIpc();
   const port = await startHttpServer();
   createWindow(port);

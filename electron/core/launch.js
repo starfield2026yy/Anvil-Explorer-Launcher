@@ -25,7 +25,7 @@ function javaFits(major, need) {
   return m === need;
 }
 
-async function ensureJava(required, configured, userRoot, onProgress = () => {}, onLog = () => {}) {
+async function ensureJava(required, configured, userRoot, onProgress = () => {}, onLog = () => {}, opts = {}) {
   const need = Number(required) || 8;
 
   // 指定了路径也要验版本：拿 Java 11 去跑 1.16.5 会直接崩
@@ -39,7 +39,13 @@ async function ensureJava(required, configured, userRoot, onProgress = () => {},
   }
 
   const list = await javaUtil.detect();
-  const fit = list.find((j) => Number(j.major) === need)
+  // 年份式版本（25.x / 26.x）没有可靠的「正好某个版本」的说法，
+  // 版本 JSON 又没写 javaVersion 时，优先用本机最新的一份（内置的 25 才排得上用场）
+  const newest = opts.preferNewest
+    ? [...list].filter((j) => Number(j.major) >= need).sort((a, b) => Number(b.major) - Number(a.major))[0]
+    : null;
+  const fit = newest
+    || list.find((j) => Number(j.major) === need)
     || (need >= 17 ? list.find((j) => Number(j.major) > need) : null);
   if (fit) return fit.path;
   if (!userRoot) throw new Error(`未找到 Java ${need}，请先在「设置 → Java 运行时」中指定`);
@@ -95,8 +101,15 @@ async function launch(o) {
     }
   }
 
-  const requiredJava = (json.javaVersion && json.javaVersion.majorVersion) || 8;
-  const javaExe = await ensureJava(requiredJava, o.javaPath, o.userRoot, o.onProgress || (() => {}), onLog);
+  // 版本 JSON 里有 javaVersion 就听它的；有些整合包自带的精简 JSON 没有这个字段，
+  // 以前一刀切兜底成 8，26.x 就会被 Java 8 启动而直接崩。改成按版本号推。
+  const javaautoCore = require('./javaauto');
+  const versionHint = json.id || id;
+  const jsonJava = json.javaVersion && json.javaVersion.majorVersion;
+  const requiredJava = jsonJava || javaautoCore.majorFor(versionHint);
+  // JSON 没写 javaVersion 的年份式版本，选 Java 时优先本机最新的那份
+  const javaOpts = { preferNewest: !jsonJava && javaautoCore.isYearBased(versionHint) };
+  const javaExe = await ensureJava(requiredJava, o.javaPath, o.userRoot, o.onProgress || (() => {}), onLog, javaOpts);
   onLog(`使用 Java：${javaExe}`);
 
   const libs = (json.libraries || []).filter((l) => ruleAllowed(l.rules, {}));
@@ -141,6 +154,10 @@ async function launch(o) {
   const gameDir = o.gameDirectory || dir;
   const assetsDir = path.join(dir, 'assets');
   const assetIndex = (json.assetIndex && json.assetIndex.id) || json.assets || 'legacy';
+  // 1.6 及以前：资源是「按名字」读的，安装时已经摊到 assets/virtual/<index>，
+  // assets_root 必须指那里，否则没声音、没语言文件。1.7+ 走哈希索引，仍指 assets/
+  const legacyVirtual = path.join(assetsDir, 'virtual', assetIndex);
+  const assetsRoot = ['legacy', 'pre-1.6'].includes(assetIndex) && fs.existsSync(legacyVirtual) ? legacyVirtual : assetsDir;
 
   const vars = {
     natives_directory: nativesDir,
@@ -152,8 +169,8 @@ async function launch(o) {
     version_name: id,
     version_type: json.type || 'release',
     game_directory: gameDir,
-    assets_root: assetsDir,
-    game_assets: assetsDir,
+    assets_root: assetsRoot,
+    game_assets: assetsRoot,
     assets_index_name: assetIndex,
     auth_player_name: account.name,
     auth_uuid: account.uuid,
