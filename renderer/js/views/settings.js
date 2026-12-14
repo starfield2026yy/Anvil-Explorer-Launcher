@@ -1,6 +1,6 @@
 // 设置页
 import { state, setWallpaper, applyWallpaper } from '../app.js';
-import { capsule, icon, iconButton, panel, toast, modal, javaPicker, el } from '../ui.js';
+import { capsule, icon, iconButton, panel, toast, modal, javaPicker, wallpaperGallery, el } from '../ui.js';
 
 const W = window.ael;
 
@@ -11,9 +11,13 @@ const TABS = [
 ];
 
 let appVersion = '';
+let appBuild = 0;
 
 export function renderSettings(data, ctx) {
-  appVersion = (data && data.version) || '';
+  // 以前从页面 data 里取，但 navigate('settings') 传的是 pageData（null），
+  // 所以关于页的版本号一直是空的。现在统一读 app.state
+  appVersion = state.appVersion || (data && data.version) || '';
+  appBuild = state.appBuild || (data && data.build) || 0;
   const page = document.createElement('div');
   page.className = 'page settings-page';
   let tab = 'game';
@@ -283,57 +287,49 @@ export function renderSettings(data, ctx) {
     return p;
   }
 
-  function wallpaperBuiltin() {
+  // 壁纸：一张缩略图 + 「更换壁纸」，点开是画廊（内置 + 本地图片）
+  function wallpaperRow() {
     const p = panel('set-row');
-    const cur = state.config.wallpaper?.type === 'custom'
-      ? '自定义壁纸'
-      : `内置壁纸 ${state.config.wallpaper?.id || 1}`;
+    const wp = state.config.wallpaper || { type: 'builtin', id: 1 };
+    const builtin = state.wallpapers.find((w) => w.id === (wp.id || 1)) || state.wallpapers[0];
+    const thumb = wp.type === 'custom' && wp.rel ? `/media/${wp.rel}` : (builtin ? builtin.url : '');
+    const label = wp.type === 'custom' && wp.rel ? '自定义图片' : `内置壁纸 ${wp.id || 1}`;
+
     p.innerHTML = `
+      <div class="wp-thumb" style="background-image:url('${thumb}')"></div>
       <div class="sr-main">
-        <div class="sr-title">内置壁纸</div>
-        <div class="sr-sub">选择启动器自带的内置壁纸</div>
+        <div class="sr-title">壁纸</div>
+        <div class="sr-sub" data-wp-sub>当前：${label}</div>
       </div>`;
-    const sel = capsule({
-      label: cur,
-      icon: 'chevron-down',
+
+    const btn = capsule({
+      label: '更换壁纸',
+      icon: 'folder',
       cls: 'sm',
       onClick: async () => {
-        const buttons = state.wallpapers.map((w) => ({ label: `壁纸 ${w.id}`, value: w.id, cls: 'sm' }));
-        buttons.push({ label: '取消', value: null, cls: 'sm' });
-        const pick = await modal({ title: '内置壁纸', text: '选择一张内置壁纸。', buttons });
-        if (pick == null) return;
-        await setWallpaper({ type: 'builtin', id: pick, rel: '' });
+        const pickLocal = async () => {
+          const picked = await W.pickImage('wallpaper');
+          if (!picked) return;
+          await setWallpaper({ type: 'custom', rel: picked.rel });
+          applyWallpaper();
+          fill();
+          toast('已换成自定义壁纸');
+        };
+        const res = await wallpaperGallery({
+          builtins: state.wallpapers,
+          current: state.config.wallpaper || { type: 'builtin', id: 1 },
+          onPickLocal: pickLocal,
+        });
+        if (!res) return;
+        await setWallpaper(res.type === 'custom' ? { type: 'custom', rel: res.rel } : { type: 'builtin', id: res.id, rel: '' });
+        applyWallpaper();
         fill();
         toast('壁纸已切换');
-      },
-    });
-    p.appendChild(sel);
-    return p;
-  }
-
-  function wallpaperCustom() {
-    const p = panel('set-row');
-    p.innerHTML = `
-      <div class="sr-main">
-        <div class="sr-title">自定义壁纸</div>
-        <div class="sr-sub">用于切换自定义壁纸</div>
-      </div>`;
-    const btn = capsule({
-      label: '选择图片',
-      cls: 'sm',
-      onClick: async () => {
-        const picked = await W.pickImage('wallpaper');
-        if (!picked) return;
-        const rel = picked.rel;
-        await setWallpaper({ type: 'custom', rel });
-        fill();
-        toast('已应用自定义壁纸');
       },
     });
     p.appendChild(btn);
     return p;
   }
-
 
   function msClientRow() {
     const p = panel('set-row');
@@ -416,7 +412,7 @@ export function renderSettings(data, ctx) {
     p.innerHTML = `
       <div class="sr-main">
         <div class="sr-title">关于</div>
-        <div class="sr-sub">Anvil Explorer Launcher${appVersion ? ' ' + appVersion : ''} · GNU AGPL v3.0</div>
+        <div class="sr-sub">Anvil Explorer Launcher${appVersion ? ' v' + appVersion : ''}${appBuild ? ' · 构建 ' + appBuild : ''} · GNU AGPL v3.0</div>
         <div class="sr-sub" style="margin-top:4px">© 2026 STARFIELD STUDIO</div>
         <div class="sr-sub" style="margin-top:6px">本项目以 AGPL-3.0 发布，许可证全文随程序附带（LICENSE 文件），源码随程序提供。AGPL 第 13 条：把它作为网络服务提供时，服务使用者有权获取对应源码。</div>
         <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
@@ -477,7 +473,7 @@ export function renderSettings(data, ctx) {
     } else if (tab === 'account') {
       body.append(msClientRow());
     } else {
-      body.append(wallpaperBuiltin(), wallpaperCustom(), aboutRow());
+      body.append(wallpaperRow(), aboutRow());
     }
   }
 

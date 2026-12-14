@@ -30,6 +30,7 @@ const skinpack = require('./core/skinpack');
 const exportpack = require('./core/exportpack');
 const uuidMigrate = require('./core/uuidmigrate');
 const mediapath = require('./core/mediapath');
+const appVersion = require('./core/version');
 
 const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
@@ -482,8 +483,10 @@ function registerIpc() {
       .filter((f) => /\.(png|jpg|jpeg)$/i.test(f))
       .sort()
       .map((f, i) => ({ id: i + 1, url: `/assets/wallpapers/${f}` }));
+    const ver = appVersion.read(ROOT);
     return {
-      version: app.getVersion(),
+      version: ver.version,
+      build: ver.build,
       license: 'AGPL-3.0-only',
       config: (() => { const c = { ...store.get() }; delete c.accounts; return { ...c, msClientId: msClientRes().id, msClientIdSource: msClientRes().source }; })(),
       wallpapers,
@@ -1322,14 +1325,18 @@ function registerIpc() {
     const configured = inst.javaPath || store.get('javaPath');
     if (configured && fs.existsSync(configured)) {
       const info = await javaUtil.probe(configured);
-      if (info && (Number(major) >= 17 ? Number(info.major) >= Number(major) : Number(info.major) === Number(major))) {
+      // 16 及以上允许用更高的（1.17 的 JSON 写 16，内置 17 就该算合格）
+      const loose = Number(major) >= 16;
+      if (info && (loose ? Number(info.major) >= Number(major) : Number(info.major) === Number(major))) {
         return { major, has: true, path: info.path, specified: true };
       }
     }
 
     const list = await javaUtil.detect();
     const fit = list.find((j) => Number(j.major) === Number(major))
-      || (Number(major) >= 17 ? list.find((j) => Number(j.major) > Number(major)) : null)
+      || (Number(major) >= 16
+        ? [...list].filter((j) => Number(j.major) > Number(major)).sort((a, b) => Number(a.major) - Number(b.major))[0]
+        : null)
       || null;
     return { major, has: !!fit, path: fit ? fit.path : '' };
   });

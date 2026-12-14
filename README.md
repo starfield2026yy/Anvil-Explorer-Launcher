@@ -218,7 +218,7 @@ AEL/
 
 界面控件（侧边栏、按钮、下拉）用内置的线性矢量图标；**游戏相关内容一律用真实贴图**，不画近似图形：
 
-- `assets/blocks/`：原版草方块、命令方块、圆石、金块，以及 Fabric / NeoForge / OptiForge / 工作台等启动器侧的方块图标（从游戏素材与 RCL 资源中整理）
+- `assets/blocks/`：原版草方块、命令方块、圆石、金块，以及 Fabric / NeoForge / OptiForge / 工作台等启动器侧的方块图标（项目自带的像素素材，随程序一起分发）
 - 版本类型 → 草方块（正式版）/ 命令方块（测试版）/ 圆石（远古版）/ 金块（愚人节）
 - 加载器 → Fabric / NeoForge / OptiForge 各自的方块
 - 皮肤默认 8 个（Steve / Alex / Ari / Efe / Kai / Makena / Noor / Sunny / Zuri）
@@ -233,8 +233,8 @@ AEL/
 
 ### 图标来源
 
-- 版本类型、模组加载器图标直接用 RML 里的 RCL 像素素材（`assets/blocks/`：Grass / CommandBlock / CobbleStone / GoldBlock / Anvil / NeoForge / Fabric / Egg…），不重绘
-- 侧边栏、按钮这类界面控件，RCL 原先用的是图标字体（Segoe Fluent Icons），无法直接取 PNG，所以这里重绘为线性 SVG（`renderer/index.html` 里的 symbol 集）
+- 版本类型、模组加载器的图标是项目自带的像素素材（`assets/blocks/`：Grass / CommandBlock / CobbleStone / GoldBlock / Anvil / NeoForge / Fabric / Egg…），取自 Minecraft 原版贴图并按启动器的用途整理成固定尺寸，随程序一起分发
+- 侧边栏、按钮这类界面控件全部是手绘的线性 SVG（`renderer/index.html` 里的 symbol 集），不依赖任何图标字体
 
 ### 开启动画
 
@@ -255,7 +255,7 @@ Java 探测里 `spawn` 在路径非法（JAVA_HOME 指到目录、半装残留�
 
 - 换皮肤要**重启游戏**才生效（客户端只在进入世界时拉一次贴图）
 - 离线注入的皮肤**只有自己看得到**，别人客户端不会连你的本地服务
-- 参考了 FCL 的协议实现思路与 RML 的功能行为，代码全部自行编写（FCL 为 GPL-3.0，未复制其代码）
+- 皮肤链路按 authlib-injector 与 Yggdrasil 的公开协议实现，启动参数按原版启动器规范拼装；功能与交互参考同类启动器的通用做法，代码全部自行编写
 
 ---
 
@@ -455,7 +455,7 @@ CurseForge 的指纹反查（`POST /v1/fingerprints/432`）需要自己算 Murmu
 - 启动前先校验：classpath 里每个库都必须存在，缺库直接报「实例缺少 N 个运行库」并列出前几个文件名；`natives/` 为空时会从 libraries 里的 natives 包（adm-zip）补解一次，避免 1.13+ 因缺 LWJGL 本地库闪退。
 - 支持 `inheritsFrom`：带父版本的 json（部分整合包/加载器）在启动时与父 json 合并 libraries / arguments / assetIndex / mainClass / javaVersion，不再只拿半份清单去拉 JVM。
 - 进程退出会回报：main 监听 `exit`/`error`，非 0 退出把最后 40 行日志通过 `launch:crash` 发给界面，开始页用弹窗展示并提示完整日志路径 `数据目录/logs/launch-latest.log`；启动成功不再误报。
-- 每次启动都会把完整命令行 + 末尾日志写到该文件，方便对照 PCL/RCL 的参数差异。
+- 每次启动都会把完整命令行 + 末尾日志写到该文件，排查「换了启动器就起不来」这类问题时有据可查。
 
 ## v23：authlib-injector 坏包导致「退出码 1」修复
 

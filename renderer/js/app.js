@@ -15,6 +15,9 @@ export const state = {
   java: [],
   wallpapers: [],
   gameDir: '',
+  // 版本信息由主进程 bootstrap 下发：对外 1.0.0（package.json）+ 构建号（CHANGELOG 的 vN）
+  appVersion: '',
+  appBuild: 0,
   page: 'start',
   pageData: null,
   cleanups: [],
@@ -174,6 +177,8 @@ async function boot() {
     java: data.java,
     wallpapers: data.wallpapers,
     gameDir: data.gameDir,
+    appVersion: data.version || '',
+    appBuild: data.build || 0,
   });
 
   try {

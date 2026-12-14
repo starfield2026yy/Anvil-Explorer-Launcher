@@ -1,7 +1,7 @@
 {
   "name": "ael",
   "productName": "Anvil Explorer Launcher",
-  "version": "0.1.0",
+  "version": "1.0.3",
   "description": "AEL — Anvil Explorer Launcher",
   "main": "electron/main.js",
   "author": "STARFIELD STUDIO",
@@ -25,6 +25,7 @@
       "electron/**/*",
       "renderer/**/*",
       "assets/**/*",
+      "CHANGELOG.md",
       "LICENSE",
       "LICENSE.txt",
       "package.json"
@@ -33,7 +34,9 @@
       {
         "from": "vendor",
         "to": "vendor",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {

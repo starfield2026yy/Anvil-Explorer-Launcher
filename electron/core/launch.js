@@ -18,10 +18,17 @@ function libPath(dir, lib) {
 
 // 版本要求的 Java 能不能用这个顶：8/11 这类老版本必须完全对上，
 // 17 之后向上兼容（21 跑 17 的版本一般没问题）
+/**
+ * 本机的 Java 大版本能不能跑这个需要的版本。
+ * 16 及以上一律「高一点没关系」：1.17 官方 JSON 写的是 Java 16，
+ * 但 Java 17 跑 1.17 完全没问题。以前这里只在 need>=17 时允许更高，
+ * 于是选了内置 Java 17 也会被判不合适，转头去下 Java 16。
+ * 8 / 11 这种老版本不能放宽——Java 17 跑 1.16.5 会直接崩。
+ */
 function javaFits(major, need) {
   const m = Number(major);
   if (!m) return false;
-  if (need >= 17) return m >= need;
+  if (need >= 16) return m >= need;
   return m === need;
 }
 
@@ -46,7 +53,9 @@ async function ensureJava(required, configured, userRoot, onProgress = () => {},
     : null;
   const fit = newest
     || list.find((j) => Number(j.major) === need)
-    || (need >= 17 ? list.find((j) => Number(j.major) > need) : null);
+    || (need >= 16
+      ? [...list].filter((j) => Number(j.major) > need).sort((a, b) => Number(a.major) - Number(b.major))[0]
+      : null);
   if (fit) return fit.path;
   if (!userRoot) throw new Error(`未找到 Java ${need}，请先在「设置 → Java 运行时」中指定`);
 
@@ -243,4 +252,4 @@ async function launch(o) {
   return { pid: child.pid, process: child, args, tail, java: javaExe };
 }
 
-module.exports = { launch };
+module.exports = { launch, javaFits, ensureJava };

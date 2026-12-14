@@ -249,7 +249,11 @@ export async function javaPicker(opts = {}) {
   let picked = '';
   const cur = current || data.selected || '';
   if (mode === 'install') {
-    const fit = rows.find((r) => r.major === Number(needMajor) && r.badge === '内置') || rows.find((r) => r.major === Number(needMajor));
+    const need = Number(needMajor);
+    const fit = rows.find((r) => r.major === need && r.badge === '内置')
+      || rows.find((r) => r.major === need)
+      // 16 及以上高一点没关系：需要 16 时内置 17 就该直接选中
+      || (need >= 16 ? rows.filter((r) => r.major >= need).sort((a, b) => a.major - b.major)[0] : null);
     picked = fit ? fit.key : '';
   } else if (cur) {
     const fit = rows.find((r) => r.path === cur);
@@ -259,7 +263,7 @@ export async function javaPicker(opts = {}) {
   }
 
   const wrap = el(`<div class="modal java-pick">
-    <h3>${mode === 'install' ? `需要 Java ${needMajor}` : '切换 Java 运行时'}</h3>
+    <h3>${mode === 'install' ? `需要 Java ${needMajor}${Number(needMajor) >= 16 ? ' 或更高' : ''}` : '切换 Java 运行时'}</h3>
     <p>${mode === 'install'
       ? '选一个下面的 Java，点确定就开始装。内置的几个随启动器带着，解压一下就能用，不用等下载。'
       : '选哪个就用哪个启动；「自动选择」会按版本所需的大版本自己挑。也可以把本机的 Java 导进来。'}</p>
@@ -471,3 +475,54 @@ window.ael.onTaskProgress(({ p, text }) => {
   }
   paintBall(p);
 });
+
+/**
+ * 壁纸选择：缩略图画廊。
+ * 返回 { type:'builtin', id } / { type:'custom', rel } / null（取消）。
+ * builtins 来自 /assets/wallpapers/*，custom 是当前那张（没有就不显示）。
+ */
+export function wallpaperGallery({ builtins = [], current = {}, onPickLocal = null } = {}) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    root.classList.add('on');
+    const wrap = el(`<div class="modal wp-modal">
+      <h3>选择壁纸</h3>
+      <p>点一张就立刻换。也可以选自己电脑上的图片，会复制进启动器数据目录，原文件删了也不影响。</p>
+      <div class="wp-grid"></div>
+      <div class="modal-actions"></div>
+    </div>`);
+    const grid = wrap.querySelector('.wp-grid');
+    const close = (v) => { root.classList.remove('on'); root.innerHTML = ''; resolve(v); };
+
+    const tile = (cls, html, onClick) => {
+      const d = el(`<button class="wp-tile ${cls}">${html}</button>`);
+      d.addEventListener('click', onClick);
+      return d;
+    };
+
+    for (const w of builtins) {
+      const on = current.type !== 'custom' && Number(current.id || 1) === w.id;
+      grid.appendChild(tile(on ? 'on' : '', `<img src="${w.url}" alt="壁纸 ${w.id}" draggable="false" /><span class="wp-name">内置 ${w.id}</span>`,
+        () => close({ type: 'builtin', id: w.id })));
+    }
+
+    if (current.type === 'custom' && current.rel) {
+      grid.appendChild(tile('on', `<img src="/media/${current.rel}" alt="自定义壁纸" draggable="false" /><span class="wp-name">当前自定义</span>`,
+        () => close({ type: 'custom', rel: current.rel })));
+    }
+
+    const pickTile = tile('pick', `<span class="wp-plus">+</span><span class="wp-name">从本地选择</span>`, async () => {
+      if (!onPickLocal) return;
+      close(null);
+      await onPickLocal();
+    });
+    grid.appendChild(pickTile);
+
+    wrap.querySelector('.modal-actions').appendChild(capsule({ label: '取消', cls: 'sm', onClick: () => close(null) }));
+    root.innerHTML = '';
+    const mask = el('<div class="modal-mask"></div>');
+    mask.addEventListener('click', () => close(null));
+    root.appendChild(mask);
+    root.appendChild(wrap);
+  });
+}

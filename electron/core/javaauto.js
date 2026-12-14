@@ -58,6 +58,35 @@ function installed(userRoot, major, detected = []) {
   return sys ? sys.path : null;
 }
 
+/**
+ * 比需要的大版本「够用」的已装 Java（只对 16 及以上放宽）。
+ * 1.17 的版本 JSON 写的是 Java 16，但本机只有内置的 17 时，
+ * 不应该再去下一个 16 —— 直接拿 17 用。
+ */
+function installedNewer(userRoot, major, detected = []) {
+  const need = Number(major);
+  if (!need || need < 16) return null;
+  const found = [];
+  try {
+    for (const name of fs.readdirSync(jreRoot(userRoot))) {
+      const m = name.match(/^jre-(\d+)/);
+      if (!m) continue;
+      const v = Number(m[1]);
+      if (v < need) continue;
+      const b = binOf(path.join(jreRoot(userRoot), name));
+      if (b) found.push({ major: v, path: b });
+    }
+  } catch {}
+  for (const j of detected) {
+    const v = Number(j.major);
+    if (v >= need && j.path) found.push({ major: v, path: j.path });
+  }
+  if (!found.length) return null;
+  // 挑「刚好够用」的那份，别动辄上 25
+  found.sort((a, b) => a.major - b.major);
+  return found[0];
+}
+
 function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const c = spawn(cmd, args, { ...opts, windowsHide: true });
@@ -116,6 +145,13 @@ async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () 
   const have = installed(userRoot, major, detected);
   if (have) { onLog(`已经有 Java ${major}：${have}`); return have; }
 
+  // 本机已经有一份更新的（内置 17 跑 1.17 绰绰有余），就别再下 16 了
+  const newer = installedNewer(userRoot, major, detected);
+  if (newer) {
+    onLog(`本机已有 Java ${newer.major}，比需要的 Java ${major} 新，直接用：${newer.path}`);
+    return newer.path;
+  }
+
   const p = platform();
   const dir = path.join(jreRoot(userRoot), `jre-${major}`);
 
@@ -135,6 +171,37 @@ async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () 
     onProgress(1, `内置 Java ${major} 就绪`);
     onLog(`Java ${major}（内置）安装完成：${dir}`);
     return binOf(dir);
+  }
+
+  // 没有正好这一版的内置包，就找「内置里够用的那一份」。
+  // 典型例子：1.17 的版本 JSON 写 Java 16，但我们只内置了 8/17/21/25，
+  // 以前会跑去 Adoptium 下 16 —— 人家早就不发 16 了，必然 404，用户干等一场。
+  if (Number(major) >= 16) {
+    const cands = [];
+    for (const name of ['17', '21', '25']) {
+      const v = Number(name);
+      if (v < Number(major)) continue;
+      if (bundledArchive(v)) cands.push(v);
+    }
+    cands.sort((a, b) => a - b);
+    if (cands.length) {
+      const pickMajor = cands[0];
+      const archive = bundledArchive(pickMajor);
+      const dest = path.join(jreRoot(userRoot), `jre-${pickMajor}`);
+      onLog(`没有 Java ${major} 的安装包，改用内置的 Java ${pickMajor}（${major} 及以后的版本用它都能跑）`);
+      onProgress(0.1, `解压内置 Java ${pickMajor}`);
+      const tmp1 = path.join(jreRoot(userRoot), `_tmp-${pickMajor}`);
+      fs.rmSync(tmp1, { recursive: true, force: true });
+      await extract(archive, tmp1);
+      flatten(tmp1);
+      if (!binOf(tmp1)) throw new Error(`内置 Java ${pickMajor} 解压失败，可能压缩包损坏`);
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(tmp1, dest);
+      onProgress(1, `内置 Java ${pickMajor} 就绪`);
+      onLog(`Java ${pickMajor}（内置，替代 Java ${major}）就绪：${dest}`);
+      return binOf(dest);
+    }
   }
 
   const cache = path.join(userRoot, 'cache', `jre-${major}-${p.os}-${p.arch}.${p.kind}`);
@@ -229,4 +296,4 @@ function isYearBased(mcVersion) {
   return !!picked && Number(picked.split('.')[0]) >= 25;
 }
 
-module.exports = { ensure, installed, majorFor, isYearBased, jreRoot, platform, vendorDirs, bundledArchive, binOf };
+module.exports = { ensure, installed, installedNewer, majorFor, isYearBased, jreRoot, platform, vendorDirs, bundledArchive, binOf };

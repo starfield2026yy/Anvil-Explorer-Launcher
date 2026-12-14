@@ -109,9 +109,12 @@ async function resolveJava(configured, major = 17) {
   const list = await javaUtil.detect();
   const exact = list.find((j) => j.major === major);
   if (exact) return exact.path;
-  const newer = list.find((j) => j.major > major);
+  // 同样只在 16 及以上才接受「更高的版本」；1.12.2 的 Forge 用 Java 17 是跑不起来的
+  const newer = Number(major) >= 16
+    ? [...list].filter((j) => Number(j.major) > Number(major)).sort((a, b) => Number(a.major) - Number(b.major))[0]
+    : null;
   if (newer) return newer.path;
-  const any = list.find((j) => j.major >= 8);
+  const any = Number(major) >= 16 ? list.find((j) => j.major >= 8) : null;
   if (any) return any.path;
   throw new Error(`没有可用的 Java ${major}：装这个加载器要用 Java ${major}，请到「设置 → Java 运行时」里选一个（内置的 8/17/21/25 都能直接启用），装好后再点一次安装`);
 }
