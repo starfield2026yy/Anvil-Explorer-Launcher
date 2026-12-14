@@ -168,10 +168,14 @@ async function launch(o) {
   const legacyVirtual = path.join(assetsDir, 'virtual', assetIndex);
   const assetsRoot = ['legacy', 'pre-1.6'].includes(assetIndex) && fs.existsSync(legacyVirtual) ? legacyVirtual : assetsDir;
 
+  // 传给游戏的 launcher 名字/版本：以前版本号写死成 0.1.0，日志和崩溃报告里对不上
+  let launcherVersion = '1.0.0';
+  try { launcherVersion = require(path.join(__dirname, '..', '..', 'package.json')).version || launcherVersion; } catch {}
+
   const vars = {
     natives_directory: nativesDir,
     launcher_name: 'AnvilExplorerLauncher',
-    launcher_version: '0.1.0',
+    launcher_version: launcherVersion,
     classpath: classpath.join(cpSep),
     classpath_separator: cpSep,
     library_directory: path.join(dir, 'libraries'),
@@ -195,14 +199,19 @@ async function launch(o) {
     resolution_height: 720,
   };
 
-  const fill = (s) => s.replace(/\$\{([a-zA-Z0-9_]+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  // 参数里的 ${xxx} 要替换掉。注意 value 有两种形态：字符串，或者数组。
+  // 1.14+ 的 Windows 版就有 {"value":["-Dos.name=Windows 10","-Dos.version=10.0"]}，
+  // 以前直接 s.replace 会抛 "s.replace is not a function"，整次启动就挂了。
+  const fillOne = (s) => String(s).replace(/\$\{([a-zA-Z0-9_]+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  const fill = (v) => (Array.isArray(v) ? v.map(fillOne) : [fillOne(v)]);
+  const pushArg = (arr, v) => { for (const one of fill(v)) arr.push(one); };
 
   // JVM 参数
   const jvmArgs = [];
   if (json.arguments && json.arguments.jvm) {
     for (const a of json.arguments.jvm) {
-      if (typeof a === 'string') jvmArgs.push(fill(a));
-      else if (ruleAllowed(a.rules, {})) jvmArgs.push(fill(a.value));
+      if (typeof a === 'string') pushArg(jvmArgs, a);
+      else if (ruleAllowed(a.rules, {})) pushArg(jvmArgs, a.value);
     }
   } else {
     jvmArgs.push(`-Djava.library.path=${nativesDir}`, '-cp', classpath.join(cpSep));
@@ -214,11 +223,11 @@ async function launch(o) {
   // 游戏参数
   const gameArgs = [];
   if (json.minecraftArguments) {
-    for (const a of json.minecraftArguments.split(' ')) gameArgs.push(fill(a));
+    for (const a of json.minecraftArguments.split(' ')) pushArg(gameArgs, a);
   } else if (json.arguments && json.arguments.game) {
     for (const a of json.arguments.game) {
-      if (typeof a === 'string') gameArgs.push(fill(a));
-      else if (ruleAllowed(a.rules, {})) gameArgs.push(fill(a.value));
+      if (typeof a === 'string') pushArg(gameArgs, a);
+      else if (ruleAllowed(a.rules, {})) pushArg(gameArgs, a.value);
     }
   }
   for (const a of extraGameArgs) gameArgs.push(a);

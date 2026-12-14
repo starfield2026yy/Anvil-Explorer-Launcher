@@ -4,7 +4,13 @@
 
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
-当前：**v1.0.3 · 构建 59**。
+当前：**v1.0.4 · 构建 60**。
+
+## v60 · 修 Windows 上点「启动」直接报 s.replace is not a function
+- 现象：Win11 上点启动，弹 `Error invoking remote method 'launch:start': TypeError: s.replace is not a function`，游戏根本起不来。
+- 根因：`launch.js` 拼参数时 `fill(s)` 只认字符串。但 1.14+ 的版本 JSON 里，JVM 参数有一项是数组：`{"rules":[{"os":{"name":"windows","version":"^10\\."}}],"value":["-Dos.name=Windows 10","-Dos.version=10.0"]}`。这条在 Windows 10/11 上是通过的，`Array.replace` 不存在，于是整次启动抛异常。Linux/macOS 或没测过 Win10+ 的环境不会触发，所以一直没暴露。
+- 改法：`fill()` 统一返回数组，`pushArg()` 把数组展开成多条参数；`value` 是字符串还是数组都能正确处理，历史版本（`minecraftArguments` 那一套）也一起走这条路。
+- 顺手：`-Dminecraft.launcher.version` 以前写死 `0.1.0`，现在读 `package.json` 的真实版本号，崩溃日志里能对得上。
 
 ## v59 · 1.17 不再逼你装 Java 16
 - 现象：装好 1.17 后，指定内置的 Java 17（或「自动选择」）仍然弹出「需要 Java 16」并去下载 Java 16，最后报 404 —— Adoptium 早就不发 16 了。
