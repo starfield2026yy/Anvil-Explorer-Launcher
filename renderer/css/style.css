@@ -131,8 +131,11 @@ svg.icon path, svg.icon circle, svg.icon rect {
 
 .side-pop {
   position: fixed;
-  left: 24px;
-  bottom: 72px;
+  /* 放在侧边栏右侧，和左下角那颗按钮底边对齐。
+     侧边栏整块是窗口拖动区（-webkit-app-region: drag），浮层压上去会被当成拖窗口，
+     点击事件根本到不了页面 —— 这就是“三个按钮点不了”的原因。挪出去 + no-drag 双保险。 */
+  left: calc(var(--sidebar-w) + 28px);
+  bottom: 24px;
   width: 188px;
   padding: 6px;
   border-radius: 16px;
@@ -145,8 +148,11 @@ svg.icon path, svg.icon circle, svg.icon rect {
   visibility: hidden;
   pointer-events: none;
   transform: translateY(8px) scale(.96);
-  transform-origin: 22px calc(100% + 8px);
+  transform-origin: 0 100%;
   transition: opacity .18s ease, transform .2s cubic-bezier(.22, .61, .36, 1), visibility .2s linear;
+  /* 浮层压在侧边栏上方，而侧边栏整块是 -webkit-app-region: drag（拖窗口用），
+     不显式声明 no-drag 的话，这块区域上的点击会被当成拖窗口，按钮点了没反应 */
+  -webkit-app-region: no-drag;
 }
 .side-pop.on {
   opacity: 1;
@@ -155,6 +161,7 @@ svg.icon path, svg.icon circle, svg.icon rect {
   transform: translateY(0) scale(1);
 }
 .side-pop .sp-item {
+  -webkit-app-region: no-drag;
   display: flex;
   align-items: center;
   gap: 10px;
