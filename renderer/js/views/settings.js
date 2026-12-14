@@ -417,9 +417,23 @@ export function renderSettings(data, ctx) {
         <div class="sr-sub" style="margin-top:6px">本项目以 AGPL-3.0 发布，许可证全文随程序附带（LICENSE 文件），源码随程序提供。AGPL 第 13 条：把它作为网络服务提供时，服务使用者有权获取对应源码。</div>
         <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
       </div>`;
+    // 官网：下载、功能说明、常见问题都放那儿，装好的人经常找不到入口
+    const siteUrl = 'https://anvil-explorer-launcher.netlify.app/';
+    const site = document.createElement('div');
+    // 跟着文字列一起占满整行；直接塞进 .set-row 的横排里会被挤到右侧
+    site.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px';
+    site.innerHTML = `<div class="sr-sub" style="flex:1;min-width:220px;word-break:break-all">官网：<span id="siteUrl" style="cursor:pointer;text-decoration:underline">${siteUrl}</span></div>`;
+    const siteOpen = capsule({ label: '打开官网', icon: 'globe', cls: 'sm selected', onClick: () => W.openUrl(siteUrl) });
+    const siteCopy = capsule({ label: '复制地址', cls: 'sm', onClick: async () => {
+      try { await navigator.clipboard.writeText(siteUrl); toast('官网地址已复制'); }
+      catch { toast('复制失败，手动选一下文字'); }
+    } });
+    site.append(siteOpen, siteCopy);
+    site.querySelector('#siteUrl').addEventListener('click', () => W.openUrl(siteUrl));
+
     const repoUrl = 'https://github.com/starfield2026yy/Anvil-Explorer-Launcher';
     const repo = document.createElement('div');
-    repo.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px';
+    repo.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px';
     repo.innerHTML = `<div class="sr-sub" style="flex:1;min-width:220px;word-break:break-all">GitHub 仓库：<span id="repoUrl" style="cursor:pointer;text-decoration:underline">${repoUrl}</span></div>`;
     const open = capsule({ label: '打开仓库', cls: 'sm', onClick: () => W.openUrl(repoUrl) });
     const copy = capsule({ label: '复制地址', cls: 'sm', onClick: async () => {
@@ -461,7 +475,7 @@ export function renderSettings(data, ctx) {
     const main = p.querySelector('.sr-main') || p;
     logRow.append(logBtn);
     main.appendChild(logRow);
-    repo.style.marginTop = '16px';
+    main.appendChild(site);
     main.appendChild(repo);
     return p;
   }

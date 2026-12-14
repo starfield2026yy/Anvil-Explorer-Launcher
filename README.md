@@ -5,6 +5,7 @@
 技术栈：Electron + 原生 ES Module + three.js。后端全部在 Node（主进程），前端不依赖打包器。
 
 作者：**STARFIELD STUDIO**
+官网：https://anvil-explorer-launcher.netlify.app/
 仓库：https://github.com/starfield2026yy/Anvil-Explorer-Launcher
 
 版权所有 © 2026 STARFIELD STUDIO。以 GNU AGPL v3.0 授权。

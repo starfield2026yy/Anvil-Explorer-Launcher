@@ -102,6 +102,75 @@ svg.icon path, svg.icon circle, svg.icon rect {
   flex-direction: column;
   -webkit-app-region: drag;
 }
+.side-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 2px;
+}
+/* 侧边栏左下角的三条杠：点开是一个小浮层，再点一次收起 */
+.side-dots {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, .7);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .52);
+  color: rgba(20, 21, 24, .72);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background .16s ease, color .16s ease, transform .16s ease;
+}
+.side-dots .icon { width: 17px; height: 17px; }
+.side-dots:hover { background: rgba(255, 255, 255, .86); color: #141518; }
+.side-dots.on { background: rgba(20, 21, 24, .88); color: #fff; border-color: rgba(20, 21, 24, .88); }
+.side-dots:active { transform: scale(.95); }
+
+.side-pop {
+  position: fixed;
+  left: 24px;
+  bottom: 72px;
+  width: 188px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .88);
+  border: 1px solid rgba(255, 255, 255, .92);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 18px 42px rgba(10, 12, 18, .2);
+  backdrop-filter: blur(24px) saturate(170%);
+  z-index: 30;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(8px) scale(.96);
+  transform-origin: 22px calc(100% + 8px);
+  transition: opacity .18s ease, transform .2s cubic-bezier(.22, .61, .36, 1), visibility .2s linear;
+}
+.side-pop.on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+.side-pop .sp-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1a1b1f;
+  cursor: pointer;
+  user-select: none;
+}
+.side-pop .sp-item + .sp-item { margin-top: 2px; }
+.side-pop .sp-item:hover { background: rgba(20, 21, 24, .07); }
+.side-pop .sp-item .icon { width: 15px; height: 15px; opacity: .68; flex: none; }
+.side-pop .sp-item span { flex: 1; }
+
 .brand {
   margin: 2px 0 26px 4px;
   font-size: 13px;

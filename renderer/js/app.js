@@ -43,7 +43,64 @@ const VIEWS = {
   instance: renderInstance,
 };
 
+const SITE_URL = 'https://anvil-explorer-launcher.netlify.app/';
+const REPO_URL = 'https://github.com/starfield2026yy/Anvil-Explorer-Launcher';
+
+// 侧边栏左下角的三条杠：点名一个小浮层，再点一次收起。
+// 浮层挂在侧边栏外面（#side-pop，position:fixed），所以不会撑开或遮住导航。
+let sideMenuBound = false;
+function bindSideMenu() {
+  if (sideMenuBound) return;
+  const btn = document.getElementById('side-menu');
+  const pop = document.getElementById('side-pop');
+  if (!btn || !pop) return;
+  sideMenuBound = true;
+
+  const items = [
+    { label: '用户', icon: 'user', run: () => navigate('accounts') },
+    { label: '官网', icon: 'globe', run: () => { try { window.ael.openUrl(SITE_URL); } catch {} } },
+    { label: '仓库', icon: 'repo', run: () => { try { window.ael.openUrl(REPO_URL); } catch {} } },
+  ];
+  pop.innerHTML = '';
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'sp-item';
+    row.setAttribute('role', 'menuitem');
+    row.tabIndex = 0;
+    row.innerHTML = `<svg class="icon" viewBox="0 0 24 24"><use href="#i-${it.icon}"/></svg><span>${it.label}</span>`;
+    const go = () => { closePop(); it.run(); };
+    row.addEventListener('click', go);
+    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    pop.appendChild(row);
+  }
+
+  const closePop = () => {
+    pop.classList.remove('on');
+    btn.classList.remove('on');
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  const openPop = () => {
+    pop.classList.add('on');
+    btn.classList.add('on');
+    btn.setAttribute('aria-expanded', 'true');
+  };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (pop.classList.contains('on')) closePop(); else openPop();
+  });
+  // 点浮层以外的地方收起：浮层很小，别让人非点按钮不可
+  document.addEventListener('pointerdown', (e) => {
+    if (!pop.classList.contains('on')) return;
+    if (pop.contains(e.target) || btn.contains(e.target)) return;
+    closePop();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+  window.addEventListener('blur', closePop);
+}
+
 function renderNav() {
+  bindSideMenu();
+
   const nav = document.getElementById('nav');
   nav.innerHTML = '';
   for (const item of NAV) {
