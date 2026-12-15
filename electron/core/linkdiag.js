@@ -43,31 +43,40 @@ function tcp(host, port, timeout = 6000) {
   });
 }
 
-/** 本机网卡里有没有 10.144.144.x（EasyTier 的默认网段） */
-async function checkAdapter() {
+/**
+ * 组网模式。
+ * 以前这里只认「本机有没有 10.144.144.x」，没有就判失败——这是错的：
+ * 陶瓦内核启动 easytier-core 时带的是 --no-tun，压根不建虚拟网卡，
+ * Minecraft 的局域网流量走的是 EasyTier 的端口转发。所以「没有 10.144.144.x」是正常状态，
+ * 报红只会让人以为联机坏了。现在改成：认得出是无 TUN 模式就说明白，
+ * 只有日志里真的出现 tun / wintun 创建失败，才算问题。
+ */
+async function checkNetwork(logText = '') {
   const plat = process.platform;
   let text = '';
-  if (plat === 'win32') {
-    const r = await run('ipconfig', ['/all']);
-    text = r.out;
-  } else if (plat === 'darwin') {
-    text = (await run('ifconfig', [])).out;
-  } else {
-    text = (await run('ip', ['addr'])).out;
-  }
-  const hit = /10\.144\.144\.\d+/g.exec(text);
-  // 顺便看有没有 wintun / easytier 命名的接口
+  if (plat === 'win32') text = (await run('ipconfig', ['/all'])).out;
+  else if (plat === 'darwin') text = (await run('ifconfig', [])).out;
+  else text = (await run('ip', ['addr'])).out;
+
+  const hit = /10\.144\.144\.\d+/.exec(text);
   const named = /(wintun|easytier|terracotta)/i.test(text);
-  return {
-    ok: !!hit,
-    ip: hit ? hit[0] : '',
-    named,
-    detail: hit
-      ? `找到 EasyTier 虚拟网卡地址 ${hit[0]}`
-      : named
-        ? '有 easytier/wintun 相关接口但没有 10.144.144.x 地址（可能是刚启动还没配好，或驱动装上了但没启用）'
-        : '没找到 10.144.144.x：虚拟网卡没建起来（WinTun 驱动或权限问题）',
-  };
+  const ips = [...new Set((text.match(/\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/g) || [])
+    .filter((ip) => !ip.startsWith('10.144.144.')))].slice(0, 3);
+
+  // 日志里出现真正的网卡错误才算坏：失败/权限/tun 创建不了
+  const tunErr = /(failed|error|denied|permission|cannot|无法)[^\n]{0,60}(tun|wintun|adapter|网卡)/i.test(logText)
+    || /(wintun|tun)[^\n]{0,40}(not found|missing|failed|denied)/i.test(logText);
+
+  if (hit) {
+    return { mode: 'tun', ok: true, ip: hit[0], ips, named, tunError: false,
+      detail: `虚拟网卡已就绪（${hit[0]}），走 TUN 直连` };
+  }
+  if (tunErr) {
+    return { mode: 'error', ok: false, ip: '', ips, named, tunError: true,
+      detail: `内核尝试创建虚拟网卡但失败了：日志里有 tun / wintun 相关错误（多半是 WinTun 驱动缺失或被安全软件拦住）` };
+  }
+  return { mode: 'notun', ok: null, ip: '', ips, named, tunError: false,
+    detail: `无 TUN 模式（陶瓦默认用 --no-tun 启动，不建 10.144.144.x 虚拟网卡，Minecraft 的局域网流量走端口转发）。本机地址：${ips.length ? ips.join(' / ') : '没读到'}` };
 }
 
 /** 内核日志：默认落在 工作目录/terracotta/<时间戳>/application.log */
@@ -108,9 +117,11 @@ function tail(file, lines = 60) {
  */
 async function diag(o = {}) {
   const nodes = await Promise.all(NODES.map((n) => tcp(n.host, n.port)));
-  const adapter = await checkAdapter();
-  const logFile = findLogs(o.userData || '');
-  const logText = logFile ? tail(logFile) : '';
+  const logFile0 = findLogs(o.userData || '');
+  const logText0 = logFile0 ? tail(logFile0) : '';
+  const adapter = await checkNetwork(logText0);
+  const logFile = logFile0;
+  const logText = logText0;
 
   const peerHit = /peer|EasyTier|scaffolding/i.test(logText);
   const noPeer = !/connected peer|peer_conn|Connected to peer/i.test(logText);
@@ -119,14 +130,18 @@ async function diag(o = {}) {
 
   // 结论：只说能被上面这些事实支撑的话
   const verdict = [];
+  let verdictOk = true;
   if (!aliveNodes) {
+    verdictOk = false;
     verdict.push('三个公共节点全不通：房间能开、码能出，但你的节点进不了组网，别人永远看不到你。先换个网络（手机热点）或挂代理再试。');
-  } else if (!adapter.ok) {
-    verdict.push('公共节点能连，但本机没有 10.144.144.x 的虚拟网卡：EasyTier 没把隧道建起来，房客连不到你的 LAN 端口。多半是 WinTun 驱动没装好或被安全软件拦住。');
   } else if (!o.port) {
+    verdictOk = false;
     verdict.push('内核没起来（端口为空），先点「重试」。');
+  } else if (adapter.tunError) {
+    verdictOk = false;
+    verdict.push('公共节点能连，但内核创建虚拟网卡失败：房客连不到你的局域网端口。装一下 WinTun（或在安全软件里放行），也可以改用无 TUN 模式。');
   } else {
-    verdict.push(`内核 ${o.meta && o.meta.version ? o.meta.version : ''} 在跑，虚拟网卡与节点都正常；如果房客仍看不到房主，把下面日志的最后几十行发出来。`);
+    verdict.push(`内核 ${o.meta && o.meta.version ? o.meta.version : ''} 在跑，公共节点可达；组网方式是${adapter.mode === 'tun' ? ' TUN 直连' : '端口转发（无 TUN，属于正常）'}。房客看不到房主时，把下面日志最后几十行发出来。`);
   }
 
   return {
@@ -136,6 +151,7 @@ async function diag(o = {}) {
     meta: o.meta || null,
     nodes,
     adapter,
+    verdictOk,
     logFile,
     logTail: logText,
     verdict,

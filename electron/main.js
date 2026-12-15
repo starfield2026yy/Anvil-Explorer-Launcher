@@ -1194,7 +1194,7 @@ function registerIpc() {
     return '';
   });
 
-  // 联机自检：内核版本 / 虚拟网卡 / 公共节点 / 内核日志，四件事摆一起，
+  // 联机自检：内核版本 / 组网方式 / 公共节点 / 内核日志，四件事摆一起，
   // 把"启动器的问题"和"陶瓦内核或系统的问题"分开，不用用户自己开 cmd
   ipcMain.handle('link:diag', async () => {
     let port = 0, meta = null;

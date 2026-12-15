@@ -1,4 +1,4 @@
-// 版本 / 加载器图标：使用项目自带的像素方块图（assets/blocks），取自 Minecraft 原版贴图整理而成
+// 版本 / 加载器图标：项目自己绘制的像素方块图（assets/blocks），非游戏内提取资源
 // 界面控件（侧边栏、按钮）仍用线性 SVG，两者分工不混
 
 const LOADER_BLOCK = {

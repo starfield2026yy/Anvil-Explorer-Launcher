@@ -64,8 +64,8 @@ export function renderLink(data, ctx) {
     const mask = el('<div class="modal-mask"></div>');
     const box = el(`<div class="modal" style="width:min(640px,94%);max-height:86vh;display:flex;flex-direction:column">
       <h3>联机自检</h3>
-      <div class="sub" style="margin:-4px 0 8px">内核 / 虚拟网卡 / 公共节点 / 内核日志，四项一起看</div>
-      <div class="diag-body" style="overflow:auto;flex:1;min-height:120px;display:flex;flex-direction:column;gap:8px;font-size:12.5px">
+      <div class="sub" style="margin:-4px 0 8px">内核 / 组网方式 / 公共节点 / 内核日志，四项一起看</div>
+      <div class="diag-body" style="overflow:auto;flex:0 1 auto;min-height:80px;display:flex;flex-direction:column;gap:8px;font-size:12.5px">
         <div class="sub">正在检查，大约 8 秒…</div>
       </div>
       <div class="modal-actions"></div>
@@ -97,19 +97,19 @@ export function renderLink(data, ctx) {
     body.innerHTML = [
       `<div style="font-weight:650">内核</div>`,
       line(!!r.kernel, `${r.kernel || '未知'}${r.meta && r.meta.easytier_version ? ' · EasyTier ' + r.meta.easytier_version : ''}${r.port === 0 ? '（进程没起来）' : ''}`),
-      `<div style="font-weight:650;margin-top:4px">虚拟网卡</div>`,
+      `<div style="font-weight:650;margin-top:4px">组网方式</div>`,
       line(r.adapter && r.adapter.ok, (r.adapter && r.adapter.detail) || '未知'),
       `<div style="font-weight:650;margin-top:4px">公共节点（${alive}/${(r.nodes || []).length} 可用）</div>`,
       line(alive > 0, nodes || '无'),
       `<div style="font-weight:650;margin-top:4px">结论</div>`,
-      (r.verdict || []).map((v) => line(false, v)).join(''),
-      r.logTail ? `<div style="font-weight:650;margin-top:6px">内核日志（尾部）</div><pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.5;background:rgba(255,255,255,.6);border:1px solid rgba(24,25,29,.1);border-radius:10px;padding:10px;margin:0;max-height:220px;overflow:auto">${(r.logTail || '').replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))}</pre>` : `<div class="sub" style="margin-top:6px">没找到内核日志文件（${r.logFile || '路径未命中'}），说明内核这次没写盘</div>`,
+      (r.verdict || []).map((v) => line(r.verdictOk === false ? false : r.verdictOk === true ? true : null, v)).join(''),
+      r.logTail ? `<div style="font-weight:650;margin-top:6px">内核日志（尾部）</div><pre style="flex:0 0 auto;align-self:flex-start;width:100%;box-sizing:border-box;white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.5;background:rgba(255,255,255,.6);border:1px solid rgba(24,25,29,.1);border-radius:10px;padding:10px;margin:0;max-height:220px;overflow:auto">${(r.logTail || '').replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))}</pre>` : `<div class="sub" style="margin-top:6px">没找到内核日志文件（${r.logFile || '路径未命中'}），说明内核这次没写盘</div>`,
     ].join('');
 
     box._report = [
       `AEL 联机自检 ${new Date(r.at).toLocaleString()}`,
       `内核: ${r.kernel} / EasyTier ${r.meta ? r.meta.easytier_version : '?'}`,
-      `虚拟网卡: ${r.adapter ? r.adapter.detail : '?'}`,
+      `组网方式: ${r.adapter ? r.adapter.detail : '?'}`,
       `节点: ${(r.nodes || []).map((n) => `${n.host}:${n.port}=${n.ok ? 'ok' : n.note}`).join(', ')}`,
       `结论: ${(r.verdict || []).join(' / ')}`,
       r.logFile ? `日志: ${r.logFile}` : '日志: 无',

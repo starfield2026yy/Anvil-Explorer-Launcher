@@ -217,9 +217,9 @@ AEL/
 
 ### 图标素材
 
-界面控件（侧边栏、按钮、下拉）用内置的线性矢量图标；**游戏相关内容一律用真实贴图**，不画近似图形：
+界面控件（侧边栏、按钮、下拉）用内置的线性矢量图标；游戏相关内容用**项目自绘的像素方块**，风格统一、一眼能认出是哪种方块，但全部逐像素画成，不从游戏里提取：
 
-- `assets/blocks/`：原版草方块、命令方块、圆石、金块，以及 Fabric / NeoForge / OptiForge / 工作台等启动器侧的方块图标（项目自带的像素素材，随程序一起分发）
+- `assets/blocks/`：草方块、命令方块、圆石、金块这几个造型，加上 Fabric / NeoForge / OptiForge / 工作台等启动器侧的方块图标（自绘，48×48 / 64×64，随程序一起分发）
 - 版本类型 → 草方块（正式版）/ 命令方块（测试版）/ 圆石（远古版）/ 金块（愚人节）
 - 加载器 → Fabric / NeoForge / OptiForge 各自的方块
 - 皮肤默认 8 个（Steve / Alex / Ari / Efe / Kai / Makena / Noor / Sunny / Zuri）
@@ -234,8 +234,9 @@ AEL/
 
 ### 图标来源
 
-- 版本类型、模组加载器的图标是项目自带的像素素材（`assets/blocks/`：Grass / CommandBlock / CobbleStone / GoldBlock / Anvil / NeoForge / Fabric / Egg…），取自 Minecraft 原版贴图并按启动器的用途整理成固定尺寸，随程序一起分发
+- 版本类型、模组加载器的图标（`assets/blocks/`：Grass / CommandBlock / CobbleStone / GoldBlock / Anvil / NeoForge / Fabric / Egg…）是**项目自己画的像素图**：逐像素绘制，按启动器的用途裁成 48×48 / 64×64 固定尺寸，随程序一起分发。没有从 Minecraft 客户端里取任何贴图，也不包含任何官方游戏文件——这一点和开头的商标声明是一致的
 - 侧边栏、按钮这类界面控件全部是手绘的线性 SVG（`renderer/index.html` 里的 symbol 集），不依赖任何图标字体
+- Fabric、Forge、NeoForge、OptiFine、Quilt 等名称与标识属于各自的开发团队，这里仅用于指代对应的加载器，不表示任何隶属或授权关系
 
 ### 开启动画
 
