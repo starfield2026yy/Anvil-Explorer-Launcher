@@ -141,6 +141,12 @@ export function navigate(page, data = null) {
     // 动画事件在某些环境（掉帧、窗口失焦、无 GPU）里可能不派发，兜底摘掉，别让状态挂着
     setTimeout(settle, 420);
   }
+
+  // 玻璃是按元素挂的：换页面等于换了一批按钮，这里显式补一次
+  // （只靠 MutationObserver 会漏：观察器回调被合并时，新冒出来的胶囊可能没等到下一次扫描）
+  if (window.__aelGlass && window.__aelGlass.syncGlass) {
+    requestAnimationFrame(() => window.__aelGlass.syncGlass());
+  }
 }
 
 export async function refresh(field) {
@@ -166,6 +172,40 @@ export async function setWallpaper(patch) {
   state.config.wallpaper = wp;
   await W.setConfig('wallpaper', wp);
   applyWallpaper();
+}
+
+/**
+ * 界面样式：默认 / 液态玻璃（测试）。
+ * 只是给 <html> 挂一个 data-ui，具体长什么样全在 style.css 里，
+ * 这样切换时不用重建任何组件，按钮的 DOM 与事件都不受影响。
+ */
+export function applyUiStyle() {
+  const mode = state.config && state.config.uiStyle === 'glass' ? 'glass' : 'default';
+  document.documentElement.dataset.ui = mode;
+  // 液态玻璃要额外挂一层 WebGL 渲染（见 js/glass/glass.js）。
+  // 默认样式不引这份代码：动态 import，只有真选了玻璃才加载那 220KB。
+  if (mode === 'glass') {
+    import('./glass/glass.js')
+      .then((m) => {
+        // 加载是异步的：这几百毫秒里用户可能又点回「默认」了，别把玻璃装回去
+        if (document.documentElement.dataset.ui !== 'glass') return;
+        window.__aelGlass = m;
+        m.installGlass();
+      })
+      .catch((e) => console.warn('[glass] 加载失败，保持 CSS 观感', e));
+  } else {
+    const g = window.__aelGlass;
+    window.__aelGlass = null;
+    if (g) { try { g.uninstallGlass(); } catch {} }
+  }
+}
+
+export async function setUiStyle(v) {
+  const mode = v === 'glass' ? 'glass' : 'default';
+  state.config.uiStyle = mode;
+  applyUiStyle();
+  try { await W.setConfig('uiStyle', mode); } catch {}
+  return mode;
 }
 
 /* ---------------- 启动 ---------------- */
@@ -240,6 +280,7 @@ async function boot() {
 
   try {
     applyWallpaper();
+    applyUiStyle();
     renderNav();
 
     document.getElementById('btnMin').addEventListener('click', () => W.minimize());

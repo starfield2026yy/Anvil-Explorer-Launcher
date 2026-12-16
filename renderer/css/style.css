@@ -976,3 +976,193 @@ svg.icon path, svg.icon circle, svg.icon rect {
 }
 .wp-plus { font-size: 22px; line-height: 1; color: rgba(24,25,29,.45); }
 .wp-tile.pick .wp-name { color: rgba(24,25,29,.55); padding: 0; }
+
+/* ---------------- 液态玻璃（测试） ----------------
+   设计：默认样式 + 一层玻璃。这一整段是「默认样式」在液态玻璃模式下的底色与退路；
+   renderer/js/glass/ 里的 WebGL2 引擎（移植自 bilalgursen/liquid-glass，见 README 第三方声明）
+   只是把一层会折射的画布叠在这些胶囊上面，不夺走它们自己的底色、描边和悬停/按下动画。
+   引擎不可用（没有 WebGL2、着色器挂了、画布被污染）时，剩下的就是下面这套纯 CSS 近似。
+
+   关键一点：默认样式的胶囊铺在几乎纯白的侧边栏/面板上，透镜再怎么透也只是一块白，
+   所以这一整段先把承载层也换成薄透镜（壁纸的颜色能透上来），胶囊才有可折射的东西。 */
+
+/* 承载层：侧边栏与开始页右侧信息列，降成薄透镜 */
+html[data-ui="glass"] .sidebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.24));
+  border-color: rgba(255, 255, 255, 0.60);
+  backdrop-filter: blur(32px) saturate(165%) brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+    0 24px 50px rgba(8, 10, 16, 0.20);
+}
+html[data-ui="glass"] .start-panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.22));
+  border-color: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(32px) saturate(165%) brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.28),
+    0 24px 50px rgba(8, 10, 16, 0.20);
+}
+html[data-ui="glass"] .brand { text-shadow: 0 1px 2px rgba(255, 255, 255, 0.7); }
+
+/* 透镜本体 */
+html[data-ui="glass"] .capsule,
+html[data-ui="glass"] .side-dots,
+html[data-ui="glass"] .win-btn {
+  position: relative;
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.58),
+      rgba(255, 255, 255, 0.26) 38%,
+      rgba(255, 255, 255, 0.16) 62%,
+      rgba(255, 255, 255, 0.40));
+  background-color: rgba(255, 255, 255, 0.30);
+  border-color: rgba(255, 255, 255, 0.46);
+  color: rgba(12, 14, 18, 0.95);
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.60);
+  backdrop-filter: blur(20px) saturate(150%) brightness(1.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 10px 14px -10px rgba(255, 255, 255, 0.95),
+    inset 0 -10px 14px -10px rgba(255, 255, 255, 0.60),
+    inset 0 -3px 6px -3px rgba(40, 70, 120, 0.22),
+    0 1px 1px rgba(8, 10, 16, 0.12),
+    0 8px 16px -6px rgba(8, 10, 16, 0.26),
+    0 16px 30px -16px rgba(8, 10, 16, 0.34);
+  transition:
+    transform .24s cubic-bezier(.18, .9, .22, 1),
+    box-shadow .24s ease,
+    background .24s ease,
+    color .2s ease,
+    border-color .2s ease;
+  isolation: isolate;
+}
+
+/* 色散边：左偏冷、右偏暖，像光穿过透镜边缘 */
+html[data-ui="glass"] .capsule::before,
+html[data-ui="glass"] .side-dots::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.72),
+    inset 1.4px 0 0 rgba(130, 185, 255, 0.42),
+    inset -1.4px 0 0 rgba(255, 160, 110, 0.36),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1.4px 0 rgba(110, 145, 255, 0.34);
+  opacity: .98;
+}
+
+/* 镜面：顶部一片高光往下化开，左上一团更亮的反光，底边再收一道反光。
+   z-index 压到 0、文字抬到 1 —— 不然 screen 混合的高光会盖在字上，字就发灰。 */
+html[data-ui="glass"] .capsule::after,
+html[data-ui="glass"] .side-dots::after,
+html[data-ui="glass"] .win-btn::after {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  border-radius: inherit;
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.95) 0,
+      rgba(255, 255, 255, 0.55) 9%,
+      rgba(255, 255, 255, 0.10) 22%,
+      rgba(255, 255, 255, 0) 46%),
+    radial-gradient(46% 40% at 26% 8%, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0) 70%),
+    radial-gradient(40% 22% at 66% 99%, rgba(255, 255, 255, 0.60), rgba(255, 255, 255, 0) 78%);
+  opacity: .92;
+  mix-blend-mode: screen;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity .24s ease;
+}
+html[data-ui="glass"] .capsule > *,
+html[data-ui="glass"] .side-dots > *,
+html[data-ui="glass"] .win-btn > * { position: relative; z-index: 1; }
+
+html[data-ui="glass"] .capsule:hover,
+html[data-ui="glass"] .side-dots:not(.on):hover,
+html[data-ui="glass"] .win-btn:hover {
+  transform: scale(1.05) translateY(-1px);
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.72),
+      rgba(255, 255, 255, 0.34) 40%,
+      rgba(255, 255, 255, 0.22) 62%,
+      rgba(255, 255, 255, 0.50));
+  background-color: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 12px 16px -10px rgba(255, 255, 255, 1),
+    inset 0 -12px 16px -10px rgba(255, 255, 255, 0.70),
+    inset 0 -3px 7px -3px rgba(40, 70, 120, 0.26),
+    0 2px 3px rgba(8, 10, 16, 0.12),
+    0 12px 24px -8px rgba(8, 10, 16, 0.30),
+    0 22px 40px -20px rgba(8, 10, 16, 0.38);
+}
+
+html[data-ui="glass"] .capsule:hover::after { opacity: 1; }
+
+html[data-ui="glass"] .capsule:active,
+html[data-ui="glass"] .side-dots:active,
+html[data-ui="glass"] .win-btn:active {
+  transform: scale(.962);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.12));
+  box-shadow:
+    inset 0 2px 7px rgba(255, 255, 255, 0.75),
+    inset 0 -2px 7px rgba(90, 120, 180, 0.20),
+    0 4px 10px rgba(8, 10, 16, 0.18);
+}
+
+/* 选中态：玻璃也得能看出“按下了”，用烟熏玻璃，反光弱一档但边缘仍发亮 */
+html[data-ui="glass"] .capsule.selected,
+html[data-ui="glass"] .side-dots.on {
+  background:
+    linear-gradient(180deg,
+      rgba(72, 78, 92, 0.62),
+      rgba(22, 24, 30, 0.66) 58%,
+      rgba(38, 42, 52, 0.62));
+  background-color: rgba(20, 22, 28, 0.30);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.40);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.50),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 12px 20px -14px rgba(255, 255, 255, 0.60),
+    0 2px 3px rgba(8, 10, 16, 0.16),
+    0 12px 24px -10px rgba(8, 10, 16, 0.34);
+}
+html[data-ui="glass"] .capsule.selected::before,
+html[data-ui="glass"] .side-dots.on::before {
+  box-shadow:
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.34),
+    inset 1.4px 0 0 rgba(150, 195, 255, 0.34),
+    inset -1.4px 0 0 rgba(255, 165, 115, 0.28),
+    inset 0 1.4px 0 rgba(255, 255, 255, 0.62);
+}
+html[data-ui="glass"] .capsule.selected::after { opacity: .42; }
+
+/* 图标按钮尺寸不变，只换材质；细图标靠对比度撑住可见性 */
+html[data-ui="glass"] .capsule .icon,
+html[data-ui="glass"] .side-dots .icon { opacity: .95; }
+
+/* ---- 液态玻璃：WebGL 玻璃层叠在默认样式之上的补充 ----
+   glass.js 把 .capsule / .side-dots / .win-btn 变成玻璃宿主，画布 z-index:0 盖在胶囊底色上、
+   文字之下。默认样式的底色、悬停/按下动画全部原样保留，所以这里不再改 transform。
+   只做一件事：用 --glass-tint / --glass-opacity 把语义色（选中态、关闭按钮）喂给玻璃 */
+html[data-ui="glass"] .capsule { --glass-tint: #ffffff; --glass-opacity: .56; }
+html[data-ui="glass"] .capsule.selected,
+html[data-ui="glass"] .side-dots.on { --glass-tint: #14161c; --glass-opacity: .62; color: #fff; }
+html[data-ui="glass"] .side-dots { --glass-tint: #ffffff; --glass-opacity: .52; }
+html[data-ui="glass"] .win-btn { --glass-tint: #ffffff; --glass-opacity: .5; }
+html[data-ui="glass"] .win-btn.close:hover { --glass-tint: #e2483e; --glass-opacity: .92; }
+html[data-ui="glass"] [data-glass-host] .icon { opacity: .95; }

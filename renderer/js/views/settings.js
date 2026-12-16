@@ -1,5 +1,5 @@
 // 设置页
-import { state, setWallpaper, applyWallpaper } from '../app.js';
+import { state, setWallpaper, applyWallpaper, setUiStyle } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, javaPicker, wallpaperGallery, el } from '../ui.js';
 
 const W = window.ael;
@@ -288,6 +288,36 @@ export function renderSettings(data, ctx) {
   }
 
   // 壁纸：一张缩略图 + 「更换壁纸」，点开是画廊（内置 + 本地图片）
+  // 界面样式：默认 / 液态玻璃（测试）。玻璃效果是 CSS 近似，不是 WebGL，
+  // 所以标注「测试」——参考的是 bilalgursen/liquid-glass 的观感，不是它的实现
+  function uiStyleRow() {
+    const p = panel('set-row');
+    const cur = state.config.uiStyle === 'glass' ? 'glass' : 'default';
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">界面样式</div>
+        <div class="sr-sub">默认是现在的样子；液态玻璃是测试项，在默认样式上再叠一层真会折射的玻璃——胶囊的底色和悬停动画都保留，背后壁纸被掰弯、边缘映周围颜色。要显卡支持 WebGL2，没有就只显示近似外观</div>
+        <div class="sr-sub" style="margin-top:8px;color:#111;font-weight:600">当前：${cur === 'glass' ? '液态玻璃（测试）' : '默认'}</div>
+      </div>`;
+
+    const group = document.createElement('div');
+    group.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end';
+
+    const pick = (v, label, badge) => capsule({
+      label: badge ? `${label} · ${badge}` : label,
+      cls: 'sm' + (cur === v ? ' selected' : ''),
+      onClick: async () => {
+        await setUiStyle(v);
+        fill();
+        toast(v === 'glass' ? '已切换到液态玻璃（测试）' : '已恢复默认样式');
+      },
+    });
+
+    group.append(pick('default', '默认'), pick('glass', '液态玻璃', '测试'));
+    p.appendChild(group);
+    return p;
+  }
+
   function wallpaperRow() {
     const p = panel('set-row');
     const wp = state.config.wallpaper || { type: 'builtin', id: 1 };
@@ -415,7 +445,7 @@ export function renderSettings(data, ctx) {
         <div class="sr-sub">Anvil Explorer Launcher${appVersion ? ' v' + appVersion : ''}${appBuild ? ' · 构建 ' + appBuild : ''} · GNU AGPL v3.0</div>
         <div class="sr-sub" style="margin-top:4px">© 2026 STARFIELD STUDIO</div>
         <div class="sr-sub" style="margin-top:6px">本项目以 AGPL-3.0 发布，许可证全文随程序附带（LICENSE 文件），源码随程序提供。AGPL 第 13 条：把它作为网络服务提供时，服务使用者有权获取对应源码。</div>
-        <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
+        <div class="sr-sub" style="margin-top:6px">第三方组件：three.js（MIT）、liquid-glass（MIT，液态玻璃的透镜渲染）、Terracotta（AGPL-3.0 例外条款允许随包分发未修改二进制）、Temurin JRE（GPLv2 + Classpath Exception）、authlib-injector（AGPL-3.0 附 javaagent 例外）。</div>
       </div>`;
     // 官网：下载、功能说明、常见问题都放那儿，装好的人经常找不到入口
     const siteUrl = 'https://anvil-explorer-launcher.netlify.app/';
@@ -487,7 +517,7 @@ export function renderSettings(data, ctx) {
     } else if (tab === 'account') {
       body.append(msClientRow());
     } else {
-      body.append(wallpaperRow(), aboutRow());
+      body.append(wallpaperRow(), uiStyleRow(), aboutRow());
     }
   }
 

@@ -23,6 +23,7 @@ AEL 以 **GNU Affero General Public License v3.0**（SPDX：`AGPL-3.0-only`）�
 - 第 13 条与 GPL-3.0 的兼容路径：AGPL 第 13 条允许把程序与 GPLv3 代码组合，组合后的整体仍按 AGPL 分发。
 - 第三方组件：
   - three.js — MIT
+  - liquid-glass（bilalgursen/liquid-glass）— MIT，「液态玻璃」样式的透镜渲染取自该项目；`renderer/js/glass/engine.js`、`renderer/js/glass/dom-snapshot.js` 为其 `engine.ts` / `dom-snapshot.ts` 的原样编译产物（逻辑未改，文件头保留原作者署名），许可证随文件放在 `renderer/js/glass/LICENSE-liquid-glass`
   - Terracotta — AGPL-3.0，按其例外条款以未修改的独立可执行文件随包分发
   - Eclipse Temurin JRE — GPLv2 + Classpath Exception
   - authlib-injector — AGPL-3.0（附 AUTHLIB-INJECTOR 例外，允许以 javaagent 方式加载未修改的二进制）
@@ -89,6 +90,7 @@ AEL/
 │     ├─ skin.js         皮肤双层模型、六面 UV、拖拽旋转、空闲自转
 │     ├─ importpack.js   导入整合包的统一流程（识别 → 补选版本 → 装好）
 │     ├─ exportpack.js   导出整合包面板（选包名 / 带什么 / 挑世界 / 格式）
+│     ├─ glass/          液态玻璃（测试）的透镜引擎与适配层（见下方第三方声明）
 │     └─ views/          start / accounts / versions / download / instance / content / modpack / link / settings
 └─ assets/               4 张内置壁纸、Steve/Alex 默认皮肤、图标
 ```
@@ -101,6 +103,7 @@ AEL/
 - 无边框小窗，右上角只有「最小化到任务栏」和「关闭」；边缘仍可拖拽缩放，窗口尺寸自动记忆
 - 初始化失败不再白屏：会弹出「启动器初始化失败」卡片，带错误详情、重试与关闭
 - 壁纸层 + 全局暗化遮罩；内置 4 张壁纸，支持上传自定义壁纸
+- 界面样式可切换：**默认** / **液态玻璃（测试）**。两套都把按钮做成白胶囊；液态玻璃是在默认样式上再叠一层真的透镜——保留胶囊自己的底色、描边和悬停/按下动画，上面盖一层移植自 `bilalgursen/liquid-glass` 的 WebGL2 玻璃，把背后的壁纸掰弯、边缘镜像周围颜色；没有 WebGL2 时只显示 CSS 近似
 - 左侧固定侧边栏（白色半透明），胶囊按钮四态：默认 / 悬停放大 / 按下转深色 / 选中深黑玻璃白字
 - 页面切换时侧边栏与壁纸保持不变
 - 开始页：人物整体独立立在壁纸正中（与右侧面板互不相干，可拖拽旋转、松手回弹、空闲慢转）；右侧窄面板内是放大的头部特写、昵称、账户类型、当前实例（真实方块图标 + 版本/加载器）与启动胶囊
@@ -258,6 +261,8 @@ Java 探测里 `spawn` 在路径非法（JAVA_HOME 指到目录、半装残留�
 - 换皮肤要**重启游戏**才生效（客户端只在进入世界时拉一次贴图）
 - 离线注入的皮肤**只有自己看得到**，别人客户端不会连你的本地服务
 - 皮肤链路按 authlib-injector 与 Yggdrasil 的公开协议实现，启动参数按原版启动器规范拼装；功能与交互参考同类启动器的通用做法，代码全部自行编写
+- 液态玻璃要把「背后的页面」画成纹理喂给透镜，靠的是自己写的一层 DOM 快照：常规块、文字、圆角、背景渐变都在，但 `box-shadow`、锥形渐变、`::before/::after` 伪元素画不出来。所以玻璃层里的阴影会比默认样式淡一些，这是快照的取舍，不是 bug
+- 玻璃要 WebGL2。虚拟机、远程桌面、老显卡的软件渲染下可能拿不到上下文，这时整个样式自动退回纯 CSS 近似（界面上还是那块胶囊，只是没有折射），不会报错也不会黑屏
 
 ---
 
