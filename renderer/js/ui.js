@@ -37,13 +37,13 @@ export function toast(text, ms = 2200) {
  * 弹窗
  * @returns {Promise<any>} 点击按钮的 value，取消为 null
  */
-export function modal({ title, text = '', input = null, buttons = [{ label: '取消', value: null, cls: 'sm' }, { label: '确定', value: true, cls: 'sm selected' }] }) {
+export function modal({ title, text = '', input = null, cls = '', buttons = [{ label: '取消', value: null, cls: 'sm' }, { label: '确定', value: true, cls: 'sm selected' }] }) {
   return new Promise((resolve) => {
     const root = document.getElementById('modal-root');
     root.classList.add('on');
 
     const href = root.querySelector('.modal-mask');
-    const wrap = el(`<div class="modal">
+    const wrap = el(`<div class="modal${cls ? ' ' + cls : ''}">
       <h3>${title}</h3>
       ${text ? `<p>${text.replace(/\n/g, '<br/>')}</p>` : ''}
       ${input ? `<div class="input-row"><input class="m-input" placeholder="${input.placeholder || ''}" value="${input.value || ''}" maxlength="${input.maxlength || 32}"/></div>` : ''}

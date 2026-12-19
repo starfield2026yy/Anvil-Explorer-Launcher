@@ -7,6 +7,7 @@ import { renderDownload } from './views/download.js';
 import { renderLink } from './views/link.js';
 import { renderSettings } from './views/settings.js';
 import { renderInstance } from './views/instance.js';
+import { openSkinLibrary } from './views/skinlib.js';
 
 export const state = {
   config: {},
@@ -58,6 +59,7 @@ function bindSideMenu() {
 
   const items = [
     { label: '用户', icon: 'user', run: () => navigate('accounts') },
+    { label: '皮肤库', icon: 'shirt', run: () => openSkinLibraryHere() },
     { label: '官网', icon: 'globe', run: () => { try { window.ael.openUrl(SITE_URL); } catch {} } },
     { label: '仓库', icon: 'repo', run: () => { try { window.ael.openUrl(REPO_URL); } catch {} } },
   ];
@@ -96,6 +98,31 @@ function bindSideMenu() {
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
   window.addEventListener('blur', closePop);
+}
+
+/**
+ * 三条杠里的「皮肤库」：皮肤是挂在账号上的，没账号就没地方换，先领去建号。
+ */
+export function openSkinLibraryHere() {
+  const acc = state.accounts.find((a) => a.id === state.config.selectedAccount) || state.accounts[0];
+  if (!acc) {
+    toast('先去「用户」里建一个账号，皮肤要换到账号上');
+    navigate('accounts');
+    return;
+  }
+  openSkinLibrary({
+    accountId: acc.id,
+    variant: acc.variant || 'classic',
+    currentPath: acc.skinPath || '',
+    onApplied: async () => {
+      try {
+        const d = await W.bootstrap();
+        state.accounts = d.accounts;
+        state.config = d.config;
+        if (state.page === 'accounts') navigate('accounts');
+      } catch {}
+    },
+  });
 }
 
 function renderNav() {
@@ -282,6 +309,7 @@ async function boot() {
     applyWallpaper();
     applyUiStyle();
     renderNav();
+
 
     document.getElementById('btnMin').addEventListener('click', () => W.minimize());
     document.getElementById('btnClose').addEventListener('click', () => W.close());

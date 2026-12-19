@@ -31,10 +31,26 @@ const exportpack = require('./core/exportpack');
 const uuidMigrate = require('./core/uuidmigrate');
 const mediapath = require('./core/mediapath');
 const appVersion = require('./core/version');
+const human = require('./core/human');
 
 const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
 const RENDERER = path.join(ROOT, 'renderer');
+
+// 所有 IPC 抛出去的错误统一翻成人话：界面上再也不会直接冒出 HTTP 404 / ENOTFOUND 这种字眼。
+// 这里包一层比在 100 多个 handler 里逐个改安全，也不影响日志里的原始错误。
+const rawHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, fn) => rawHandle(channel, async (event, ...args) => {
+  try {
+    return await fn(event, ...args);
+  } catch (err) {
+    const raw = (err && err.message) || String(err);
+    const said = human.humanize(raw);
+    const wrapped = new Error(said);
+    wrapped.raw = raw;
+    throw wrapped;
+  }
+});
 
 let win = null;
 let store = null;
@@ -368,6 +384,94 @@ function normalizeMediaPaths() {
   return fixed;
 }
 
+/**
+ * 皮肤库目录：<数据目录>/media/skinlib。
+ * 放 media/ 下面是为了让渲染层能直接用 /media/skinlib/xxx.png 当图片地址，
+ * 不用为每个缩略图走一次 IPC 转 dataURL。
+ */
+function skinlibDir() {
+  return path.join(userRoot(), 'media', 'skinlib');
+}
+
+/** 皮肤尺寸校验：宽必须是 64 的倍数，高等于宽（现代）或宽的一半（64×32 老皮肤） */
+function skinSizeOk(file) {
+  try {
+    const img = nativeImage.createFromPath(file);
+    const { width, height } = img.getSize();
+    if (!width || !height || width % 64 !== 0) return false;
+    return height === width || height === width / 2 || width === height * 2;
+  } catch { return false; }
+}
+
+/** 文件名即身份：去掉路径非法字符，统一补 .png */
+function safeSkinName(name) {
+  const base = String(name || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+    .replace(/\.(png|jpe?g)$/i, '')
+    .trim()
+    .slice(0, 40) || '皮肤';
+  return `${base}.png`;
+}
+
+/** 内置皮肤的名字表（assets/skins 里那几张），用来给库里的卡片打「内置」标 */
+function builtinSkinNames() {
+  try {
+    return new Set(
+      fs.readdirSync(path.join(ASSETS, 'skins'))
+        .filter((f) => /\.png$/i.test(f))
+        .map((f) => f.replace(/\.png$/i, '').toLowerCase()),
+    );
+  } catch { return new Set(); }
+}
+
+/**
+ * 在库里按「不分大小写」找同名文件。
+ * Windows 是大小写不敏感的，同名的 Steve.png / steve.png 会撞在一起；
+ * 以前这里直接 fs.existsSync，于是会多存一份、库里出现两个 steve。
+ */
+function skinlibFind(dir, file) {
+  const want = file.toLowerCase();
+  try {
+    return fs.readdirSync(dir).find((f) => f.toLowerCase() === want) || null;
+  } catch { return null; }
+}
+
+function skinlibList() {
+  const dir = skinlibDir();
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => /\.(png|jpe?g)$/i.test(f)); } catch { return []; }
+  files.sort((a, b) => a.localeCompare(b, 'zh'));
+  const builtins = builtinSkinNames();
+  // 同一个名字（不分大小写）只留一张；有多份时优先留跟内置皮肤文件完全同名的那个
+  const builtinFiles = new Set();
+  try {
+    for (const f of fs.readdirSync(path.join(ASSETS, 'skins'))) builtinFiles.add(f);
+  } catch {}
+  const groups = new Map();
+  for (const f of files) {
+    const key = f.replace(/\.(png|jpe?g)$/i, '').toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  }
+  const kept = [...groups.values()].map((g) => g.find((f) => builtinFiles.has(f)) || g[0]);
+  return kept.map((f) => {
+    const full = path.join(dir, f);
+    const name = f.replace(/\.(png|jpe?g)$/i, '');
+    let mtime = 0;
+    try { mtime = fs.statSync(full).mtimeMs; } catch {}
+    return {
+      file: f,
+      name,
+      url: `/media/skinlib/${encodeURIComponent(f)}`,
+      path: full,
+      mtime,
+      // 跟内置皮肤同名同图 → 这是启动器自己带的那张，不是玩家换过的
+      builtin: builtins.has(name.toLowerCase()),
+      slim: name.toLowerCase() === 'alex',
+    };
+  });
+}
+
 function adoptFile(src, kind = 'skins', preferName = '') {
   if (!src || !fs.existsSync(src)) return src;
   const base = path.join(userRoot(), 'media', kind);
@@ -530,6 +634,43 @@ function registerIpc() {
     if (file.startsWith('/assets/')) file = path.join(ASSETS, file.slice(7));
     else if (file.startsWith('/media/')) file = path.join(userRoot(), 'media', file.slice(6));
     return toDataUrl(file);
+  });
+
+  /* ---------------- 皮肤库 ---------------- */
+  // 皮肤库 = <数据目录>/media/skinlib 里的一堆图。文件名就是身份，同名不会多存一份。
+  ipcMain.handle('skinlib:list', () => skinlibList());
+
+  ipcMain.handle('skinlib:add', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择皮肤图片（可多选）',
+      filters: [{ name: '皮肤', extensions: ['png', 'jpg', 'jpeg'] }],
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (r.canceled || !r.filePaths.length) return null;
+    const dir = skinlibDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const added = [], skipped = [], invalid = [];
+    for (const src of r.filePaths) {
+      const file = safeSkinName(path.basename(src, path.extname(src)));
+      const dest = path.join(dir, file);
+      if (skinlibFind(dir, file)) { skipped.push(file); continue; }
+      if (!skinSizeOk(src)) { invalid.push(path.basename(src)); continue; }
+      try { fs.copyFileSync(src, dest); added.push(file); } catch { invalid.push(path.basename(src)); }
+    }
+    return { added, skipped, invalid };
+  });
+
+  // 把一张皮肤收进库（账号页上传皮肤后调用，这样「换过的皮肤」才有历史）
+  ipcMain.handle('skinlib:adopt', (e, { src, name } = {}) => {
+    if (!src || !fs.existsSync(src)) return null;
+    const dir = skinlibDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = safeSkinName(name || path.basename(src, path.extname(src)));
+    const dest = path.join(dir, file);
+    if (skinlibFind(dir, file)) return { exists: true, file };
+    if (!skinSizeOk(src)) return { invalid: true, file };
+    try { fs.copyFileSync(src, dest); } catch { return null; }
+    return { exists: false, file };
   });
 
   // 账号
@@ -1729,14 +1870,33 @@ function registerIpc() {
           // 只有「从头到尾没见到窗口」才算启动失败。玩家从主菜单里关掉游戏、
           // 或者直接 kill 掉，也常常是非 0 退出码，那不该弹一整屏 Java 堆栈
           if (code !== 0 && !windowSeen) {
-            try { win.webContents.send('launch:crash', { code, tail: res.tail() }); } catch {}
+            let diagnosis = null;
+            try {
+              diagnosis = human.diagnose({
+                code,
+                tail: res.tail(),
+                dirs: [path.join(gameDir(), 'crash-reports'), path.join(instanceDir(id), 'crash-reports')],
+                memory: store.get('maxMemory'),
+                logFile: launchLogFile,
+              });
+            } catch (err) { log('崩溃诊断失败：' + err.message); }
+            try { win.webContents.send('launch:crash', { code, tail: res.tail(), diagnosis }); } catch {}
           }
         });
         res.process.once('error', (err) => {
           if (watchdog) clearTimeout(watchdog);
           logTail = null;
           publishLaunchState({ state: 'idle', instanceId: id, code: -1 });
-          try { win.webContents.send('launch:crash', { code: -1, tail: 'JVM 启动失败：' + err.message }); } catch {}
+          try {
+            const diagnosis = human.diagnose({
+              code: -1,
+              tail: 'JVM 启动失败：' + err.message,
+              dirs: [path.join(gameDir(), 'crash-reports'), path.join(instanceDir(id), 'crash-reports')],
+              memory: store.get('maxMemory'),
+              logFile: launchLogFile,
+            });
+            win.webContents.send('launch:crash', { code: -1, tail: 'JVM 启动失败：' + err.message, diagnosis });
+          } catch {}
         });
       } catch {}
       keepYgg = true;

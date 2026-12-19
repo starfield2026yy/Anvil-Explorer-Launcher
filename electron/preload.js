@@ -46,6 +46,11 @@ const api = {
   msRefresh: (id) => ipcRenderer.invoke('accounts:msRefresh', id),
   uploadSkin: (id, variant) => ipcRenderer.invoke('accounts:uploadSkin', id, variant),
   saveSkin: (dataUrl) => ipcRenderer.invoke('skin:save', dataUrl),
+
+  // 皮肤库：历史皮肤抽屉
+  skinlibList: () => ipcRenderer.invoke('skinlib:list'),
+  skinlibAdd: () => ipcRenderer.invoke('skinlib:add'),
+  skinlibAdopt: (payload) => ipcRenderer.invoke('skinlib:adopt', payload),
   skinDiag: () => ipcRenderer.invoke('skin:diag'),
   imeRestore: () => ipcRenderer.invoke('ime:restore'),
   imeState: () => ipcRenderer.invoke('ime:state'),

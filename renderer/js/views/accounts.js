@@ -2,6 +2,7 @@
 import { state, refresh, navigate, applyWallpaper } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, confirmDanger, emptyState, el } from '../ui.js';
 import { SkinViewer } from '../skin.js';
+import { openSkinLibrary } from './skinlib.js';
 
 const W = window.ael;
 
@@ -188,6 +189,7 @@ export function renderAccounts(data, ctx) {
           title: '皮肤与披风',
           text: '当前模型：' + (acc.variant === 'slim' ? 'Alex（细手臂）' : 'Steve（粗手臂）'),
           buttons: [
+            { label: '使用皮肤库', value: 'library', cls: 'sm' },
             { label: '上传皮肤', value: 'skin', cls: 'sm' },
             { label: '上传披风', value: 'cape', cls: 'sm' },
             { label: '切换模型', value: 'variant', cls: 'sm' },
@@ -195,6 +197,15 @@ export function renderAccounts(data, ctx) {
           ],
         });
         if (!choice) return;
+        if (choice === 'library') {
+          await openSkinLibrary({
+            accountId: acc.id,
+            variant: acc.variant || 'classic',
+            currentPath: acc.skinPath || '',
+            onApplied: async () => { await refresh('accounts'); await loadPreview(); },
+          });
+          return;
+        }
         if (choice === 'variant') {
           const next = acc.variant === 'slim' ? 'classic' : 'slim';
           await W.updateAccount(acc.id, { variant: next });
@@ -230,6 +241,11 @@ export function renderAccounts(data, ctx) {
             toast('高清皮肤已压缩为 64×64（原版客户端只认这个尺寸）', 3200);
           }
           await W.updateAccount(acc.id, { skinPath });
+          // 换过的皮肤都进皮肤库：文件名取原图的名字，同名不重复存
+          try {
+            const baseName = String(picked.path || '').replace(/\\/g, '/').split('/').pop().replace(/\.[^.]+$/, '');
+            await W.skinlibAdopt({ src: skinPath, name: baseName.replace(/^\d+-/, '') });
+          } catch {}
           // 皮肤文件本身看不出粗细手臂（都是 64×64），上传完让用户定一下模型
           const shape = await modal({
             title: '这个皮肤的手臂',

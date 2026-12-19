@@ -26,14 +26,44 @@ if (W.onLaunchProgress) {
   });
 }
 
-// 游戏一启动就崩：把日志末尾摊开给玩家看，而不是只闪一句 toast
+// 游戏一启动就崩：先说人话（为什么崩、怎么办），原始日志收进第二个弹窗，别一上来糊一脸堆栈
+const escLog = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 if (W.onLaunchCrash) {
-  W.onLaunchCrash(({ code, tail }) => {
-    const lines = String(tail || '').split('\n').slice(-24).join('\n');
+  W.onLaunchCrash(({ code, tail, diagnosis }) => {
+    const d = diagnosis || {};
+    const raw = String(tail || '').split('\n').slice(-30).join('\n');
+
+    let html = '';
+    if (d.title) {
+      const row = (k, v) => `<div class="crash-row"><span class="crash-k">${k}</span><span>${escLog(v)}</span></div>`;
+      html = `<b>${escLog(d.title)}</b>`
+        + (d.why ? row('原因', d.why) : '')
+        + (d.fix ? row('怎么办', d.fix) : '')
+        + (d.tips && d.tips.length ? row('另外', d.tips.join(' ')) : '')
+        + `<div class="crash-foot">退出码 ${escLog(code)}${d.crashFile ? ' · 崩溃报告 ' + escLog(d.crashFile.split(/[\\/]/).pop()) : ''}</div>`;
+    } else {
+      html = escLog(`游戏没有启动成功（退出码 ${code}），下面是最后的日志：\n\n` + raw);
+    }
+
     modal({
-      title: '游戏没有启动成功',
-      text: `退出码 ${code}。下面是最后的日志：\n\n` + lines + '\n\n完整日志在数据目录的 logs/launch-latest.log。',
-      buttons: [{ label: '知道了', value: null, cls: 'sm selected' }],
+      title: d.title ? '游戏没启动起来' : '游戏没有启动成功',
+      text: html,
+      cls: 'crash-modal',
+      buttons: [
+        { label: '看原始日志', value: 'log', cls: 'sm' },
+        { label: '知道了', value: null, cls: 'sm selected' },
+      ],
+    }).then((v) => {
+      if (v !== 'log') return;
+      const body = (d.excerpt ? d.excerpt + '\n\n———— 进程最后 30 行 ————\n\n' : '') + raw +
+        (d.logFile ? '\n\n完整日志：' + d.logFile : '');
+      modal({
+        title: '原始日志（给作者看的）',
+        text: escLog(body),
+        cls: 'crash-modal',
+        buttons: [{ label: '知道了', value: null, cls: 'sm selected' }],
+      });
     });
   });
 }

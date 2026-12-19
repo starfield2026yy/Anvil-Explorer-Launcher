@@ -41,6 +41,7 @@ svg.icon path, svg.icon circle, svg.icon rect {
   transition: opacity .4s ease;
   z-index: 0;
 }
+
 .wallpaper-tint {
   position: fixed;
   inset: 0;
@@ -977,6 +978,64 @@ svg.icon path, svg.icon circle, svg.icon rect {
 .wp-plus { font-size: 22px; line-height: 1; color: rgba(24,25,29,.45); }
 .wp-tile.pick .wp-name { color: rgba(24,25,29,.55); padding: 0; }
 
+/* ---------------- 皮肤库 ----------------
+   缩略图是 2D 画出来的正面全身像（renderer/js/views/skinlib.js），
+   canvas 用 image-rendering:pixelated 保持像素感的硬边，别被浏览器插值糊掉。 */
+.skin-modal {
+  width: min(800px, 94vw); max-width: min(800px, 94vw);
+  /* 固定高 + 竖向 flex：只有中间那格滚动，标题、工具条、关闭按钮都钉住不动 */
+  display: flex; flex-direction: column;
+  height: min(84vh, 700px); max-height: min(84vh, 700px);
+  overflow: hidden;
+}
+.skin-modal > h3, .skin-modal > .skin-sub, .skin-modal > .skin-tools { flex: 0 0 auto; }
+.skin-modal > .modal-actions { position: static; flex: 0 0 auto; margin-top: 12px; padding: 0 0 2px; margin-bottom: 0; background: none; }
+.skin-modal .skin-sub { margin-bottom: 10px; }
+.skin-tools { display: flex; gap: 8px; margin-bottom: 10px; }
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+  flex: 1 1 auto; min-height: 0; max-height: none;
+  overflow-y: auto;
+  padding: 2px;
+}
+.skin-card {
+  display: flex; flex-direction: column; align-items: center; gap: 0;
+  padding: 8px 6px 0; border: 1px solid rgba(17,18,20,.12);
+  border-radius: 12px; cursor: pointer; background: #fff;
+  font: inherit; color: var(--ink);
+  transition: transform .14s ease, box-shadow .16s ease, border-color .16s ease;
+}
+.skin-card:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(14,16,22,.14); }
+.skin-card.on { border-color: rgba(24,25,29,.72); box-shadow: 0 0 0 2px rgba(24,25,29,.72); }
+/* 站立的像靠一点点浅色底衬把白皮肤和卡片分开 */
+.skin-shot {
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 150px;
+  background: linear-gradient(180deg, rgba(17,18,20,.035), rgba(17,18,20,.07));
+  border-radius: 8px;
+}
+/* 「内置」角标：贴在缩略图左上角，一眼区分启动器自带的和自己换过的 */
+.skin-tag {
+  position: absolute; top: 5px; left: 5px;
+  padding: 1px 6px; border-radius: 999px;
+  font-size: 9.5px; line-height: 15px; font-weight: 500; letter-spacing: .2px;
+  color: rgba(24,25,29,.62);
+  background: rgba(255,255,255,.86);
+  box-shadow: inset 0 0 0 1px rgba(17,18,20,.12);
+  pointer-events: none;
+}
+.skin-canvas { display: block; image-rendering: pixelated; }
+.skin-bad { font-size: 11px; line-height: 1.4; text-align: center; color: rgba(24,25,29,.5); }
+.skin-name {
+  font-size: 11px; font-weight: 500; color: rgba(24,25,29,.62);
+  padding: 6px 4px; width: 100%; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.skin-loading { grid-column: 1 / -1; font-size: 12px; color: rgba(24,25,29,.5); padding: 18px 2px; }
+
 /* ---------------- 液态玻璃（测试） ----------------
    设计：默认样式 + 一层玻璃。这一整段是「默认样式」在液态玻璃模式下的底色与退路；
    renderer/js/glass/ 里的 WebGL2 引擎（移植自 bilalgursen/liquid-glass，见 README 第三方声明）
@@ -1166,3 +1225,11 @@ html[data-ui="glass"] .side-dots { --glass-tint: #ffffff; --glass-opacity: .52; 
 html[data-ui="glass"] .win-btn { --glass-tint: #ffffff; --glass-opacity: .5; }
 html[data-ui="glass"] .win-btn.close:hover { --glass-tint: #e2483e; --glass-opacity: .92; }
 html[data-ui="glass"] [data-glass-host] .icon { opacity: .95; }
+
+/* 崩溃弹窗：结论一行加粗，原因/怎么办用小标签顶着，底部一行小字写退出码 */
+.modal p b { display: block; margin-bottom: 10px; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.crash-row { display: flex; gap: 8px; margin-top: 7px; }
+.crash-k { flex: 0 0 3.2em; color: rgba(24,25,29,.42); font-size: 12px; line-height: 1.75; }
+.crash-foot { margin-top: 10px; font-size: 11px; color: rgba(24,25,29,.4); }
+/* 崩溃弹窗内容短，不需要那条「盖住滚动内容」的渐变，免得中间出现一道白带 */
+.crash-modal .modal-actions { position: static; background: none; margin-top: 14px; padding: 0; margin-bottom: 0; }
