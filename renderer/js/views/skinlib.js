@@ -6,6 +6,7 @@
 //
 // 存档规则：文件名就是身份。同名文件再加一次不会多存一份，直接跳过。
 import { el, capsule, iconButton, toast, modal, emptyState } from '../ui.js';
+import { SkinViewer } from '../skin.js';
 
 const W = window.ael;
 
@@ -23,8 +24,8 @@ const FRONT = {
   leftArmOverlay: [52, 52, 4, 12],
   rightLeg: [4, 20, 4, 12],
   rightLegOverlay: [4, 36, 4, 12],
-  leftLeg: [16, 52, 4, 12],
-  leftLegOverlay: [0, 48, 4, 12],
+  leftLeg: [20, 52, 4, 12],
+  leftLegOverlay: [4, 52, 4, 12],
 };
 
 /** 64×32 的老皮肤补成 64×64（左臂左腿由右臂右腿镜像），高清皮肤按倍数换算 */
@@ -32,20 +33,22 @@ function normalize(image) {
   const w = image.width, h = image.height;
   if (w === 64 && h === 64) return { src: image, unit: 1 };
   if (w === 64 && h === 32) {
+    // 老皮肤只有右臂右腿，左半边靠镜像。以前整块 16×16 隔着翻，
+    // 翻出来的正面其实是背面/侧面，脸和腿就花了；这里只把「正面那一小块」镜像过去。
     const c = document.createElement('canvas');
     c.width = c.height = 64;
     const ctx = c.getContext('2d');
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(image, 0, 0, 64, 32);
-    const mirror = (sx, sy, dw, dh, dx, dy) => {
+    const mirrorTo = (sx, sy, sw, sh, dx, dy) => {
       ctx.save();
-      ctx.translate(dx + dw, dy);
+      ctx.translate(dx + sw, dy);
       ctx.scale(-1, 1);
-      ctx.drawImage(image, sx, sy, dw, dh, 0, 0, dw, dh);
+      ctx.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
       ctx.restore();
     };
-    mirror(40, 16, 16, 16, 32, 48);
-    mirror(0, 16, 16, 16, 16, 48);
+    mirrorTo(44, 20, 4, 12, 36, 52);   // 右臂正面 → 左臂正面
+    mirrorTo(4, 20, 4, 12, 20, 52);    // 右腿正面 → 左腿正面
     return { src: c, unit: 1 };
   }
   return { src: image, unit: w / 64 };
@@ -107,14 +110,17 @@ export function drawFront(canvas, image, { slim = false, scale = 8 } = {}) {
  * 粗手臂则会在 47 列上有内容。老 64×32 皮肤看不出左右臂，按粗手臂处理。
  */
 function detectSlim(image) {
-  const w = image.width, h = image.height;
-  if (w !== 64 || h !== 64) return false;
+  if (!image) return false;
+  if (image.height === 32) return false;      // 老皮肤看不出左右臂，按粗手臂
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  // 高清皮肤（128×128 / 256×256）先按最近邻压回 64×64，坐标才对得上
   ctx.drawImage(image, 0, 0, 64, 64);
-  const data = ctx.getImageData(47, 20, 1, 12).data;
+  let data;
+  try { data = ctx.getImageData(47, 20, 1, 12).data; } catch { return false; }
+  // 细手臂：正面只占 44~46 三列，第 47 列整列透明
   for (let i = 3; i < data.length; i += 4) if (data[i] > 8) return false;
   return true;
 }
@@ -131,14 +137,14 @@ function loadImage(url) {
   });
 }
 
-export async function openSkinLibrary({ accountId, variant = 'classic', currentPath = '', onApplied = null } = {}) {
+export async function openSkinLibrary({ accountId, variant = 'classic', currentPath = '', mode = '3d', onApplied = null } = {}) {
   const root = document.getElementById('modal-root');
   if (!root) return;
 
   root.classList.add('on');
   const wrap = el(`<div class="modal skin-modal">
     <h3>皮肤库</h3>
-    <p class="skin-sub">换过的皮肤都在这儿，看的是一张张渲染出来的正面像。点一个就能换到当前账号上；同名文件只会存一份。带「内置」标的是启动器自带的那几张，不是你换过的。</p>
+    <p class="skin-sub">换过的皮肤都在这儿。${mode === '2d' ? '看的是渲染出来的正面像。' : '按住可以拖着转，松手就停在当前角度。'}点一个就能换到当前账号上；同名文件只会存一份。带「内置」标的是启动器自带的那几张，不是你换过的。</p>
     <div class="skin-tools"></div>
     <div class="skin-grid"></div>
     <div class="modal-actions"></div>
@@ -146,7 +152,15 @@ export async function openSkinLibrary({ accountId, variant = 'classic', currentP
   const grid = wrap.querySelector('.skin-grid');
   const tools = wrap.querySelector('.skin-tools');
 
-  const close = (v) => { root.classList.remove('on'); root.innerHTML = ''; return v; };
+  const viewers = [];
+  const close = (v) => {
+    // 3D 只活在皮肤库打开期间：关掉就把 WebGL 上下文全放掉，不留后台开销
+    for (const view of viewers) { try { view.destroy(); } catch {} }
+    viewers.length = 0;
+    root.classList.remove('on');
+    root.innerHTML = '';
+    return v;
+  };
   const mask = el('<div class="modal-mask"></div>');
   mask.addEventListener('click', () => close(null));
 
@@ -160,23 +174,105 @@ export async function openSkinLibrary({ accountId, variant = 'classic', currentP
       <span class="skin-name">${item.name}</span>
     </button>`);
     const shot = b.querySelector('.skin-shot');
+    shot.classList.add(mode === '2d' ? 'is-2d' : 'is-3d');
+
+    let slim = typeof item.slim === 'boolean' ? item.slim : null;
+    let img = null;
+    let viewer = null;
+    let io = null;
+    const guessSlim = () => {
+      if (!img) return item.builtin ? false : variant === 'slim';
+      return detectSlim(img) ? true : (item.builtin ? false : variant === 'slim');
+    };
+
+    // 2D 纸娃娃的 canvas（3D 模式不用它）
     const canvas = document.createElement('canvas');
     canvas.className = 'skin-canvas';
-    shot.appendChild(canvas);
-    loadImage(item.url)
-      .then((img) => {
-        const w = img.width, h = img.height;
-        const okSize = w % 64 === 0 && (h === w || h === w / 2);
-        if (!okSize) {
-          shot.insertAdjacentHTML('beforeend', '<span class="skin-bad">尺寸不对<br>（须为 64 的倍数）</span>');
-          return;
-        }
-        // 细不细手臂由贴图自己决定，比名字或账号模型可靠
-        drawFront(canvas, img, { slim: detectSlim(img), scale: 6 });
-      })
-      .catch(() => { shot.insertAdjacentHTML('beforeend', '<span class="skin-bad">读不出来</span>'); });
 
-    b.addEventListener('click', async () => {
+    const slimChip = el(`<span class="skin-slim" title="点一下切换粗细手臂，会记在这个皮肤上">手臂</span>`);
+    shot.appendChild(slimChip);
+
+    const paint2d = () => {
+      if (!img) return;
+      if (slim === null) slim = guessSlim();
+      drawFront(canvas, img, { slim, scale: 6 });
+      slimChip.textContent = slim ? '细手臂' : '粗手臂';
+    };
+
+    const classify = () => {
+      if (slim === null) slim = guessSlim();
+      slimChip.textContent = slim ? '细手臂' : '粗手臂';
+      return slim;
+    };
+
+    // 3D：进场才建，滚出视野就销毁，保证同时存在的 WebGL 上下文就那么几个
+    const stage = el('<div class="skin-stage"></div>');
+    const mount3d = async () => {
+      if (viewer) return;
+      if (!img) await ready;
+      if (viewer) return;
+      const isSlim = classify();
+      viewer = new SkinViewer(stage, { autoRotate: false, interactive: true, onDemand: true, fit: 1.26 });
+      viewers.push(viewer);
+      viewer.load(item.url, isSlim ? 'slim' : 'classic');
+    };
+    const unmount3d = () => {
+      if (!viewer) return;
+      try { viewer.destroy(); } catch {}
+      const i = viewers.indexOf(viewer);
+      if (i >= 0) viewers.splice(i, 1);
+      viewer = null;
+    };
+
+    // 图先读进来：2D 直接画，3D 拿它判断粗细手臂、顺手校验尺寸
+    const ready = loadImage(item.url)
+      .then((image) => {
+        const w = image.width, h = image.height;
+        if (!(w % 64 === 0 && (h === w || h === w / 2))) {
+          shot.insertAdjacentHTML('beforeend', '<span class="skin-bad">尺寸不对<br>（须为 64 的倍数）</span>');
+          return null;
+        }
+        img = image;
+        if (mode === '2d') paint2d();
+        else { slimChip.textContent = classify() ? '细手臂' : '粗手臂'; if (viewer) viewer.load(item.url, classify() ? 'slim' : 'classic'); }
+        return image;
+      })
+      .catch(() => { shot.insertAdjacentHTML('beforeend', '<span class="skin-bad">读不出来</span>'); return null; });
+
+    if (mode === '2d') {
+      shot.appendChild(canvas);
+    } else {
+      shot.appendChild(stage);
+      io = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) mount3d();
+          else unmount3d();
+        }
+      }, { root: grid, rootMargin: '80px' });
+      io.observe(stage);
+    }
+
+    slimChip.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      if (mode === '2d' && !img) loadImage(item.url).then((i) => { img = i; paint2d(); }).catch(() => {});
+      const now = slim === null ? guessSlim() : slim;
+      slim = !now;
+      slimChip.textContent = slim ? '细手臂' : '粗手臂';
+      if (mode === '2d') paint2d();
+      else if (viewer) viewer.load(item.url, slim ? 'slim' : 'classic');
+      try {
+        if (W.skinlibSetSlim) await W.skinlibSetSlim(item.file, slim);
+        toast(slim ? '按细手臂显示' : '按粗手臂显示');
+      } catch (e) {
+        toast(`记不住这个设置：${e && e.message ? e.message : e}`);
+      }
+    });
+
+    // 拖动转视角时不要顺手触发「替换皮肤」
+    let downX = 0, downY = 0;
+    b.addEventListener('pointerdown', (ev) => { downX = ev.clientX; downY = ev.clientY; });
+    b.addEventListener('click', async (ev) => {
+      if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
       const ok = await modal({
         title: '替换当前皮肤',
         text: `要用「${item.name}」替换当前正在使用的皮肤吗？`,
@@ -195,10 +291,13 @@ export async function openSkinLibrary({ accountId, variant = 'classic', currentP
         toast(`替换失败：${e && e.message ? e.message : e}`);
       }
     });
+    // 卡片被整体移除时把观察器和查看器一起收掉
+    b.destroyCard = () => { try { io && io.disconnect(); } catch {} unmount3d(); };
     return b;
   }
 
   async function reload() {
+    for (const c of grid.querySelectorAll('.skin-card')) { try { c.destroyCard && c.destroyCard(); } catch {} }
     grid.innerHTML = '<div class="skin-loading">读取中…</div>';
     try {
       list = await W.skinlibList();

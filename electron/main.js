@@ -414,14 +414,18 @@ function safeSkinName(name) {
 }
 
 /** 内置皮肤的名字表（assets/skins 里那几张），用来给库里的卡片打「内置」标 */
-function builtinSkinNames() {
+function builtinSkinFiles() {
   try {
-    return new Set(
-      fs.readdirSync(path.join(ASSETS, 'skins'))
-        .filter((f) => /\.png$/i.test(f))
-        .map((f) => f.replace(/\.png$/i, '').toLowerCase()),
-    );
-  } catch { return new Set(); }
+    return fs.readdirSync(path.join(ASSETS, 'skins')).filter((f) => /\.png$/i.test(f));
+  } catch { return []; }
+}
+
+/** 这张库里的图和内置的某张图字节一致吗（同名不算数，得内容一样） */
+function sameBytes(a, b) {
+  try {
+    const A = fs.readFileSync(a), B = fs.readFileSync(b);
+    return A.length === B.length && A.equals(B);
+  } catch { return false; }
 }
 
 /**
@@ -436,12 +440,22 @@ function skinlibFind(dir, file) {
   } catch { return null; }
 }
 
+/** 每张皮肤的额外设置（目前只有粗细手臂）：<库目录>/_meta.json */
+function skinlibMetaFile() { return path.join(skinlibDir(), '_meta.json'); }
+function readSkinlibMeta() {
+  try { return JSON.parse(fs.readFileSync(skinlibMetaFile(), 'utf8')) || {}; } catch { return {}; }
+}
+function writeSkinlibMeta(meta) {
+  try { fs.mkdirSync(skinlibDir(), { recursive: true }); fs.writeFileSync(skinlibMetaFile(), JSON.stringify(meta, null, 2)); } catch {}
+}
+
 function skinlibList() {
   const dir = skinlibDir();
   let files = [];
   try { files = fs.readdirSync(dir).filter((f) => /\.(png|jpe?g)$/i.test(f)); } catch { return []; }
   files.sort((a, b) => a.localeCompare(b, 'zh'));
-  const builtins = builtinSkinNames();
+  const builtinDir = path.join(ASSETS, 'skins');
+  const meta = readSkinlibMeta();
   // 同一个名字（不分大小写）只留一张；有多份时优先留跟内置皮肤文件完全同名的那个
   const builtinFiles = new Set();
   try {
@@ -465,9 +479,14 @@ function skinlibList() {
       url: `/media/skinlib/${encodeURIComponent(f)}`,
       path: full,
       mtime,
-      // 跟内置皮肤同名同图 → 这是启动器自己带的那张，不是玩家换过的
-      builtin: builtins.has(name.toLowerCase()),
-      slim: name.toLowerCase() === 'alex',
+      // 跟内置那张图字节一致才算「内置」，玩家自己传一张同名的不会被误标
+      builtin: builtinSkinFiles()
+        .filter((bf) => bf.replace(/\.png$/i, '').toLowerCase() === name.toLowerCase())
+        .some((bf) => sameBytes(full, path.join(builtinDir, bf))),
+      // true/false = 玩家在库里手动定过；null = 交给渲染层看贴图自己判断
+      slim: meta[f] && typeof meta[f].slim === 'boolean'
+        ? meta[f].slim
+        : (name.toLowerCase() === 'alex' ? true : null),   // 内置 Alex 就是细手臂模型
     };
   });
 }
@@ -660,16 +679,40 @@ function registerIpc() {
     return { added, skipped, invalid };
   });
 
+  // 手动指定某张皮肤是细手臂还是粗手臂（贴图上看不出来的皮肤就靠它）
+  ipcMain.handle('skinlib:setSlim', (e, { file, slim } = {}) => {
+    if (!file) return false;
+    const meta = readSkinlibMeta();
+    meta[file] = { ...(meta[file] || {}), slim: !!slim };
+    writeSkinlibMeta(meta);
+    return true;
+  });
+
   // 把一张皮肤收进库（账号页上传皮肤后调用，这样「换过的皮肤」才有历史）
-  ipcMain.handle('skinlib:adopt', (e, { src, name } = {}) => {
+  ipcMain.handle('skinlib:adopt', (e, { src, name, slim } = {}) => {
     if (!src || !fs.existsSync(src)) return null;
     const dir = skinlibDir();
     fs.mkdirSync(dir, { recursive: true });
     const file = safeSkinName(name || path.basename(src, path.extname(src)));
     const dest = path.join(dir, file);
-    if (skinlibFind(dir, file)) return { exists: true, file };
+    const existing = skinlibFind(dir, file);
+    if (existing) {
+      // 已经有一份了：不重复存，但玩家这次选的手臂模型要记住，不然库里还是按旧的画
+      if (typeof slim === 'boolean') {
+        const meta = readSkinlibMeta();
+        meta[existing] = { ...(meta[existing] || {}), slim };
+        writeSkinlibMeta(meta);
+      }
+      return { exists: true, file: existing };
+    }
     if (!skinSizeOk(src)) return { invalid: true, file };
     try { fs.copyFileSync(src, dest); } catch { return null; }
+    // 从账号页传进来的皮肤知道账号是粗手臂还是细手臂，直接记下来，省得再靠贴图猜
+    if (typeof slim === 'boolean') {
+      const meta = readSkinlibMeta();
+      meta[file] = { ...(meta[file] || {}), slim };
+      writeSkinlibMeta(meta);
+    }
     return { exists: false, file };
   });
 

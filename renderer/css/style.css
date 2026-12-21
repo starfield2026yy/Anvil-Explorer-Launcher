@@ -1028,6 +1028,21 @@ svg.icon path, svg.icon circle, svg.icon rect {
   pointer-events: none;
 }
 .skin-canvas { display: block; image-rendering: pixelated; }
+/* 3D 卡片：一块能拖着转的小舞台，静止时就是一帧正面，不重绘 */
+.skin-shot.is-3d { min-height: 0; height: 196px; overflow: hidden; }
+.skin-stage { position: absolute; inset: 0; border-radius: 8px; overflow: hidden; }
+.skin-stage canvas { display: block; width: 100% !important; height: 100% !important; touch-action: none; }
+/* 粗细手臂切换：平时藏着，鼠标移到卡片上才出现，点一下记在这个皮肤上 */
+.skin-slim {
+  position: absolute; right: 4px; bottom: 4px;
+  padding: 1px 6px; border-radius: 999px;
+  font-size: 9.5px; line-height: 15px; color: rgba(24,25,29,.6);
+  background: rgba(255,255,255,.9);
+  box-shadow: inset 0 0 0 1px rgba(17,18,20,.12);
+  opacity: 0; transition: opacity .12s ease; cursor: pointer; user-select: none; z-index: 2;
+}
+.skin-card:hover .skin-slim, .skin-card:focus-visible .skin-slim { opacity: 1; }
+.skin-slim:hover { color: var(--ink); box-shadow: inset 0 0 0 1px rgba(17,18,20,.34); }
 .skin-bad { font-size: 11px; line-height: 1.4; text-align: center; color: rgba(24,25,29,.5); }
 .skin-name {
   font-size: 11px; font-weight: 500; color: rgba(24,25,29,.62);

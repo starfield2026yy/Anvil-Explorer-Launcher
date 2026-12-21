@@ -51,6 +51,7 @@ const api = {
   skinlibList: () => ipcRenderer.invoke('skinlib:list'),
   skinlibAdd: () => ipcRenderer.invoke('skinlib:add'),
   skinlibAdopt: (payload) => ipcRenderer.invoke('skinlib:adopt', payload),
+  skinlibSetSlim: (file, slim) => ipcRenderer.invoke('skinlib:setSlim', { file, slim }),
   skinDiag: () => ipcRenderer.invoke('skin:diag'),
   imeRestore: () => ipcRenderer.invoke('ime:restore'),
   imeState: () => ipcRenderer.invoke('ime:state'),

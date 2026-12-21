@@ -114,6 +114,7 @@ export function openSkinLibraryHere() {
     accountId: acc.id,
     variant: acc.variant || 'classic',
     currentPath: acc.skinPath || '',
+    mode: state.config.skinlibView === '2d' ? '2d' : '3d',
     onApplied: async () => {
       try {
         const d = await W.bootstrap();

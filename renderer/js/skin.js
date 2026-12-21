@@ -138,7 +138,7 @@ function buildPart(tex, part, slim, inflate, transparent, unit, size) {
 export class SkinViewer {
   constructor(container, opts = {}) {
     this.container = container;
-    this.opts = { headOnly: false, autoRotate: true, interactive: true, ...opts };
+    this.opts = { headOnly: false, autoRotate: true, interactive: true, onDemand: false, ...opts };
     this.rotation = 0;
     this.tilt = 0;
     this.velocity = 0;
@@ -190,7 +190,15 @@ export class SkinViewer {
     this._raf = requestAnimationFrame(this._tick);
   }
 
+  /** 按需渲染：停下来的画面不再重绘，省电省显卡（皮肤库一次摆十几张时必须的） */
+  _resume() {
+    if (!this._paused) return;
+    this._paused = false;
+    this._raf = requestAnimationFrame(this._tick);
+  }
+
   _resize() {
+    this._resume();
     const r = this.container.getBoundingClientRect();
     const w = Math.max(1, r.width), h = Math.max(1, r.height);
     this.renderer.setSize(w, h, false);
@@ -255,10 +263,12 @@ export class SkinViewer {
       this.camera.position.set(0, center.y + (this.opts.headOnly ? 0.5 : 2), dist);
       this.camera.lookAt(0, center.y, 0);
       this.baseY = center.y;
+      this._resume();
     });
   }
 
   _onDown(e) {
+    this._resume();
     this.dragging = true;
     this.lastX = e.clientX;
     this.lastY = e.clientY;
@@ -305,6 +315,12 @@ export class SkinViewer {
       this.pivot.rotation.x = this.tilt * 0.35;
     }
     this.renderer.render(this.scene, this.camera);
+
+    // 静止且不需要自转：画完这一帧就停，等下次拖动/尺寸变化再唤醒
+    if (this.opts.onDemand && !this.dragging && Math.abs(this.velocity) < 0.0008 && !this.opts.autoRotate) {
+      cancelAnimationFrame(this._raf);
+      this._paused = true;
+    }
   }
 
   destroy() {

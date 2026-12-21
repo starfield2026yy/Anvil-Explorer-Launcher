@@ -318,6 +318,34 @@ export function renderSettings(data, ctx) {
     return p;
   }
 
+  // 皮肤库的预览方式：3D 模型（默认，可拖着转）/ 2D 正面像
+  function skinViewRow() {
+    const p = panel('set-row');
+    const cur = state.config.skinlibView === '2d' ? '2d' : '3d';
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">皮肤库预览</div>
+        <div class="sr-sub">3D 是跟开始界面一样的模型，可以按住拖着转，松手就停在那个角度不动；2D 是一张渲染好的正面像，最省显卡</div>
+        <div class="sr-sub" style="margin-top:8px;color:#111;font-weight:600">当前：${cur === '2d' ? '2D 正面像' : '3D 模型'}</div>
+      </div>`;
+
+    const group = document.createElement('div');
+    group.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end';
+    const pick = (v, label) => capsule({
+      label,
+      cls: 'sm' + (cur === v ? ' selected' : ''),
+      onClick: async () => {
+        state.config.skinlibView = v;
+        await W.setConfig('skinlibView', v);
+        fill();
+        toast(v === '3d' ? '皮肤库改用 3D 预览（下次打开生效）' : '皮肤库改用 2D 正面像（下次打开生效）');
+      },
+    });
+    group.append(pick('3d', '3D 模型'), pick('2d', '2D 正面像'));
+    p.appendChild(group);
+    return p;
+  }
+
   function wallpaperRow() {
     const p = panel('set-row');
     const wp = state.config.wallpaper || { type: 'builtin', id: 1 };
@@ -517,7 +545,7 @@ export function renderSettings(data, ctx) {
     } else if (tab === 'account') {
       body.append(msClientRow());
     } else {
-      body.append(wallpaperRow(), uiStyleRow(), aboutRow());
+      body.append(wallpaperRow(), skinViewRow(), uiStyleRow(), aboutRow());
     }
   }
 

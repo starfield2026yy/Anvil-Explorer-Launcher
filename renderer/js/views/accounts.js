@@ -200,6 +200,7 @@ export function renderAccounts(data, ctx) {
         if (choice === 'library') {
           await openSkinLibrary({
             accountId: acc.id,
+            mode: state.config.skinlibView === '2d' ? '2d' : '3d',
             variant: acc.variant || 'classic',
             currentPath: acc.skinPath || '',
             onApplied: async () => { await refresh('accounts'); await loadPreview(); },
@@ -241,11 +242,6 @@ export function renderAccounts(data, ctx) {
             toast('高清皮肤已压缩为 64×64（原版客户端只认这个尺寸）', 3200);
           }
           await W.updateAccount(acc.id, { skinPath });
-          // 换过的皮肤都进皮肤库：文件名取原图的名字，同名不重复存
-          try {
-            const baseName = String(picked.path || '').replace(/\\/g, '/').split('/').pop().replace(/\.[^.]+$/, '');
-            await W.skinlibAdopt({ src: skinPath, name: baseName.replace(/^\d+-/, '') });
-          } catch {}
           // 皮肤文件本身看不出粗细手臂（都是 64×64），上传完让用户定一下模型
           const shape = await modal({
             title: '这个皮肤的手臂',
@@ -256,6 +252,13 @@ export function renderAccounts(data, ctx) {
             ],
           });
           if (shape) await W.updateAccount(acc.id, { variant: shape });
+          // 换过的皮肤都进皮肤库：文件名取原图的名字，同名不重复存。
+          // 顺手把刚选的手臂记进库，皮肤库里就不用再靠贴图猜（很多皮肤猜不准）
+          try {
+            const baseName = String(picked.path || '').replace(/\\/g, '/').split('/').pop().replace(/\.[^.]+$/, '');
+            const slim = (shape || acc.variant) === 'slim';
+            await W.skinlibAdopt({ src: skinPath, name: baseName.replace(/^\d+-/, ''), slim });
+          } catch {}
         } else {
           const img = await new Promise((res) => {
             const i = new Image();
