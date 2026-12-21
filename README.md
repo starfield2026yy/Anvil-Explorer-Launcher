@@ -59,7 +59,7 @@ AEL/
 ├─ electron/
 │  ├─ main.js            窗口（无边框、仅关闭/最小化、记住尺寸）、本地资源服务、IPC
 │  ├─ preload.js         受控 API（contextIsolation）
-│  ├─ clientid.js        微软 client_id 三层取值（手填 / 环境变量 / package.json 固化）
+│  ├─ clientid.js        微软 client_id 取值（设置页手填 / 环境变量 AEL_CLIENT_ID）
 │  └─ core/
 │     ├─ store.js        JSON 配置，原子写入
 │     ├─ net.js          多源回退下载（BMCLAPI 优先）、SHA1 校验、并发池
@@ -114,8 +114,8 @@ AEL/
 - 下载页：分类胶囊、正式版/测试版/远古版/愚人节筛选、版本搜索、927 个版本列表、详情页（名称输入 + 加载器卡片 + 下载）、下载进度浮窗（隐藏/取消）
 - 原版安装：版本 JSON 合并 → 客户端 jar → 88 个库 → natives 解压 → 资源对象，全程 BMCLAPI 优先、SHA1 校验
 - 启动：自动挑选符合版本要求的 Java、拼 classpath 与参数、离线账号接本地 Yggdrasil
-- 设置页：Java 选择（内置 8/17/21/25 四套 Windows x64 Temurin JRE，可切本机/导入）、数据目录迁移、版本隔离开关、内存滑条、内置/自定义壁纸、输入法修复、皮肤诊断
-- 微软正版登录：OAuth 设备码流程（`devicecode` → Xbox Live → XSTS → `login_with_xbox` → `/minecraft/profile`），client_id 支持设置页手填 / 环境变量 `AEL_CLIENT_ID` / `package.json` 固化三层
+- 设置页：Java 选择（内置 8/17/21/25 四套 Windows x64 Temurin JRE，可切本机/导入）、数据目录迁移、版本隔离开关、内存滑条、内置/自定义壁纸、界面语言（简体 / 繁體 / English）、皮肤库预览方式、输入法修复、皮肤诊断
+- 微软正版登录：OAuth 设备码流程（`devicecode` → Xbox Live → XSTS → `login_with_xbox` → `/minecraft/profile`），client_id 由玩家自己注册（设置页手填，或环境变量 `AEL_CLIENT_ID`），启动器不预置任何 ID
 - 加载器安装：Fabric / Quilt 走 meta 接口拼库，Forge / NeoForge 跑官方 installer（maven 目录按「游戏版本-加载器版本」拼，Java 版本跟着游戏版本走），OptiFine 走独立流程；`inheritsFrom` 合并修复了 Fabric 的 `ClassNotFound`
 - 内容下载：Modrinth 搜索/详情/下载（真实封面、作者、下载量、来源徽章、分页），实例内模组/世界/资源包/光影四个子页
 - 整合包导入：`.mrpack` / CurseForge / MultiMC·Prism / HMCL 等普通 zip 一个入口，自动装原版 + 加载器；包内无版本时当场选版本和加载器
@@ -193,7 +193,7 @@ AEL/
 
 这些不是"留位等做"，是明知的前提或有意的取舍：
 
-- **微软登录要自备 client_id**。微软要求每个登录方有自己的 Azure 应用，社区传的公共 ID（`00000000402b5328`）已被停用，实测返回 `AADSTS700016`。所以第一次要注册一个（个人账号即可，勾"启用公共客户端流"，约 30 秒），点「固化到打包配置」写进 `package.json` 后，你打出来的 EXE 对所有使用者都是零配置。
+- **微软登录要自备 client_id**。微软要求每个登录方有自己的 Azure 应用，社区传的公共 ID（`00000000402b5328`）已被停用，实测返回 `AADSTS700016`。所以第一次要注册一个（个人账号即可，勾"启用公共客户端流"，约 30 秒），填进「设置 → 账号与登录」。这个包是发给别的玩家玩的，**故意不内置任何 client_id**：内置等于把某个人的 Azure 应用分给所有人用，微软发现会停用，注册人和玩家一起登不上。
 - **CurseForge 需要自己的 API Key**。装了 Key 就能按 `manifest.json` 里的 projectID/fileID 自动下模组；没装 Key 时这类整合包仍会导入并装好原版与加载器，只是模组跳过。按本地 jar 指纹反查 CurseForge 项目（Murmur2 哈希）还没做。
 - **OptiFine 不代下**：授权原因，启动器只负责在装好后合并启动参数，jar 需要自己放进 `mods`。
 - **很新的版本上皮肤注入可能失效**。`authlib-injector` 依赖 authlib 的类签名，26.x 这类大改版上 patch 可能打不到（诊断里表现为"客户端一次 profile 都没请求"）。这种时候靠本地资源包兜底，保证自己看得到自己的皮肤。
@@ -313,7 +313,7 @@ Java 探测里 `spawn` 在路径非法（JAVA_HOME 指到目录、半装残留�
 4. `api.minecraftservices.com/authentication/login_with_xbox` → `/minecraft/profile`
 5. 自动下载官方皮肤贴图；token 过期前用 `refresh_token` 静默续期，启动前刷新一次
 
-**client_id 必须你自己注册**（Azure → 应用注册 → 移动和桌面应用程序 → 启用公共客户端流），填在「设置 → 账号与登录」。没有它登录入口会直接引导你去配置，不会假装能用。
+**client_id 必须你自己注册**（Azure → 应用注册 → 移动和桌面应用程序 → 启用公共客户端流），填在「设置 → 账号与登录」（只存本机配置）。没有它登录入口会直接引导你去配置，不会假装能用；启动器也不会塞一个内置 ID 冒充能用。
 
 ## 联机（陶瓦联机 Terracotta）
 
@@ -567,11 +567,10 @@ CurseForge 的指纹反查（`POST /v1/fingerprints/432`）需要自己算 Murmu
 - 跳跃已经好了，剩下的是双入口的闭环：设置页新增「当前状态」——读 `cache/ime-hotkey-backup.json` 判断热键是否被临时改写，旁边两个按钮「立即关闭切换」「恢复输入法热键」，点完立即刷新状态。
 
 **微软 client_id（体验断层）**
-- 新增 `electron/clientid.js`，三层取值：设置页手填 > 环境变量 `AEL_CLIENT_ID` > `package.json` 的 `ael.msClientId`。
-- 设置页新增**固化到打包配置**：填一次就写进 `package.json`，之后你自己打出来的 EXE 里 `client_id` 已经内置，别人拿到就能直接登，不用去 Azure。
+- 新增 `electron/clientid.js`，取值顺序：设置页手填 > 环境变量 `AEL_CLIENT_ID`。启动器不预置、也不写回任何打包配置。
 - 粘贴容错：整段「应用程序(客户端) ID：xxxx」也能识别，自动抠出 GUID。
-- 账号页弹窗改成「还差一个 client_id」，带**打开 Azure 申请页**和「两步就能拿到」说明；文案里直说：不能用别人启动器注册的 ID（会被吊销），但你自己注册一次就能固化成"内置"。
-- **关于「社区通用 client_id」**：说法是真的，来源是 HMCL 早期用过的微软官方启动器 ID `00000000402b5328`。但 2026-12 实测，拿它请求 `POST login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` 返回 `AADSTS700016`（应用已不在目录里），这条路已经死了。所以 AEL **不做失效 ID 兜底**——塞进去只会让用户点登录先撞一个看不懂的报错。零配置体验靠 `package.json` 固化：注册一次，之后所有人免填。
+- 账号页弹窗改成「还差一个 client_id」，带**打开 Azure 申请页**和「两步就能拿到」说明；文案里直说：不能用别人启动器注册的 ID（会被吊销），自己注册一个填进去就行。
+- **关于「社区通用 client_id」**：说法是真的，来源是 HMCL 早期用过的微软官方启动器 ID `00000000402b5328`。但 2026-12 实测，拿它请求 `POST login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` 返回 `AADSTS700016`（应用已不在目录里），这条路已经死了。所以 AEL **不做失效 ID 兜底**——塞进去只会让用户点登录先撞一个看不懂的报错。
 
 ## v32：资源包兜底真的落地，输入法双向入口
 

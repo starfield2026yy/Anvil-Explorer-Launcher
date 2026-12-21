@@ -1,4 +1,5 @@
 // 通用 UI 组件
+import { t as tr } from './i18n.js';
 export const icon = (name, extra = '') =>
   `<svg class="icon ${extra}" viewBox="0 0 24 24"><use href="#i-${name}"/></svg>`;
 
@@ -26,6 +27,7 @@ export function iconButton(name, onClick, title = '', cls = 'icon-only') {
 
 let toastTimer = null;
 export function toast(text, ms = 2200) {
+  text = tr(text);
   const box = document.getElementById('toast');
   box.textContent = text;
   box.classList.add('on');

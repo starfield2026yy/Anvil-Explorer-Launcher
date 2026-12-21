@@ -87,6 +87,11 @@ svg.icon path, svg.icon circle, svg.icon rect {
 .win-btn:active { transform: scale(.96); }
 .win-btn.close:hover { background: linear-gradient(180deg, rgba(255, 92, 92, .92), rgba(226, 60, 60, .92)); color: #fff; border-color: rgba(255, 255, 255, .5); }
 
+/* 英文界面：导航文字比中文长，侧边栏放宽一点、字号收一点，别把字挤掉 */
+html[lang="en"] { --sidebar-w: 132px; }
+html[lang="en"] .nav .capsule { font-size: 12.5px; padding: 0 11px; }
+html[lang="en"] .nav .capsule .icon { width: 15px; height: 15px; }
+
 /* ---------------- 侧边栏 ---------------- */
 .sidebar {
   position: fixed;
@@ -191,10 +196,16 @@ svg.icon path, svg.icon circle, svg.icon rect {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* 这条列不画任何自己的框：以前这里是 overflow-y:auto + overflow-x:hidden 的滚动容器，
+     侧边栏本身又有玻璃底色，于是侧边栏里能看出一块比外面暗/亮的「内框」，
+     悬停放大 1.045 的胶囊一碰到它就少了一块。列的宽度本来就是侧边栏内宽、
+     不需要滚动，所以这里彻底不裁剪、不画底，按钮放大只是浮在侧边栏的 12px 内边距里。 */
+  overflow: visible;
+  background: none;
+  border: 0;
+  border-radius: 0;
   -webkit-app-region: no-drag;
-  padding-bottom: 4px;
+  padding: 2px 0 4px;
   scrollbar-width: none;
 }
 .nav::-webkit-scrollbar { display: none; }
@@ -243,6 +254,9 @@ svg.icon path, svg.icon circle, svg.icon rect {
   transition: opacity .18s ease;
 }
 .capsule:hover { transform: scale(1.045); }
+/* 侧边栏里的胶囊贴着内边距走，放大比例收一点，悬停时也不会顶到侧边栏边缘 */
+.nav .capsule { width: calc(100% - 2px); align-self: center; }
+.nav .capsule:hover { transform: scale(1.03); }
 .capsule:active {
   transform: scale(.965);
   background: linear-gradient(180deg, rgba(26, 27, 31, 0.90), rgba(14, 15, 19, 0.86));

@@ -1,6 +1,7 @@
 // 设置页
 import { state, setWallpaper, applyWallpaper, setUiStyle } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, javaPicker, wallpaperGallery, el } from '../ui.js';
+import { LANGS, getLang, langLabel, applyLang, translateDom } from '../i18n.js';
 
 const W = window.ael;
 
@@ -38,6 +39,7 @@ export function renderSettings(data, ctx) {
         onClick: () => { tab = t.id; buildTabs(); fill(); },
       }));
     }
+    try { translateDom(topBar); } catch {}
   }
 
   let autoBusy = false;
@@ -346,6 +348,37 @@ export function renderSettings(data, ctx) {
     return p;
   }
 
+  // 界面语言：切完立即生效，不用重启
+  function langRow() {
+    const p = panel('set-row');
+    const cur = getLang();
+    p.innerHTML = `
+      <div class="sr-main">
+        <div class="sr-title">语言</div>
+        <div class="sr-sub">换完立刻生效，不用重启。繁體中文是逐字轉換（动态拼出来的句子也能转）；English 目前翻的是界面骨架——导航、按钮、标题、设置项，长的说明段落暂时还是中文，翻完再补。</div>
+        <div class="sr-sub" style="margin-top:8px;color:#111;font-weight:600">当前：${langLabel(cur)}</div>
+      </div>`;
+    const group = document.createElement('div');
+    group.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end';
+    for (const l of LANGS) {
+      group.appendChild(capsule({
+        label: l.label,
+        cls: 'sm' + (cur === l.id ? ' selected' : ''),
+        onClick: async () => {
+          if (l.id === getLang()) return;
+          state.config.language = l.id;
+          await applyLang(l.id);
+          toast(`界面语言已切成 ${l.label}`);
+          tab = 'launcher';
+          buildTabs();
+          fill();
+        },
+      }));
+    }
+    p.appendChild(group);
+    return p;
+  }
+
   function wallpaperRow() {
     const p = panel('set-row');
     const wp = state.config.wallpaper || { type: 'builtin', id: 1 };
@@ -395,11 +428,12 @@ export function renderSettings(data, ctx) {
     p.style.alignItems = 'stretch';
     const src = state.config.msClientIdSource;
     const srcText = (!(state.config.msClientId || '') || src === 'none')
-      ? '还没配置，微软登录不可用'
-      : { manual: '来源：设置页手填', package: '来源：package.json（打包后所有用户免填）', env: '来源：环境变量 AEL_CLIENT_ID', community: '来源：公共 ID（微软官方启动器，社区一直在用；被限流就换成自己注册的）' }[src] || '已配置';
+      ? '还没填，微软登录暂时不可用（离线登录不受影响）'
+      : { manual: '来源：设置页里填的，存在本机配置里', env: '来源：环境变量 AEL_CLIENT_ID' }[src] || '已配置';
     p.innerHTML = `
       <div class="sr-title">微软 client_id</div>
-      <div class="sr-sub">微软登录必须带一个 Azure 应用 ID，社区传的公共 ID 已被微软停用（我实测过，不可用）。填一次、点「固化到打包配置」写进 package.json，之后打出来的 EXE 谁都免填。</div>
+      <div class="sr-sub">微软登录必须带一个「属于某个 Azure 应用」的 ID。启动器<b>不内置</b>任何 ID：这个 ID 属于注册它的那个人或组织，把别人的塞进安装包，微软会把它停用，连带原来那个人也用不了，所以每个玩家得自己注册一个。</div>
+      <div class="sr-sub" style="margin-top:6px">注册是免费的、30 秒能做完（个人微软账号就行，只勾一个「启用公共客户端流」），拿到的一串 ID 填在下面、点保存即可；它只存在你自己电脑的配置里，不会上传。社区以前传的那个公共 ID（00000000402b5328）已被微软停用，实测返回 AADSTS700016，填了也登不上。</div>
       <div class="sr-sub" style="margin-top:6px;opacity:.75" id="msSrc">${srcText}</div>
       <div id="msClientRow" style="display:flex;gap:8px;margin-top:12px;align-items:center">
         <input id="msClient" class="m-input" style="flex:1;min-width:0" placeholder="粘贴应用程序(客户端) ID，或整段说明文字都行" value="${(state.config.msClientIdSource === 'manual' ? (state.config.msClientId || '') : '').replace(/"/g, '&quot;')}" />
@@ -415,22 +449,12 @@ export function renderSettings(data, ctx) {
       toast(v ? '已保存，可以登录了' : '已清空，微软登录不可用');
     } });
     p.querySelector('#msClientRow').appendChild(save);
-    const bake = capsule({ label: '固化到打包配置', cls: 'sm', onClick: async () => {
-      const v = input.value.trim();
-      if (!v) return toast('先填一个 client_id');
-      try {
-        const r = await W.msWritePackage(v);
-        toast('已写进 package.json 的 ael.msClientId，重新打包后的 EXE 直接能登录');
-        state.config.msClientIdSource = 'manual';
-      } catch (e) { toast(e.message.replace(/^Error: /, '')); }
-    } });
-    p.querySelector('#msClientRow').appendChild(bake);
     const btns = document.createElement('div');
     btns.style.cssText = 'display:flex;gap:10px;margin-top:10px';
     const open = capsule({ label: '打开 Azure 申请页', cls: 'sm', onClick: () => W.openUrl('https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade') });
     const help = capsule({ label: '两步就能拿到', cls: 'sm', onClick: () => modal({
       title: '30 秒拿到 client_id',
-      text: '1. 打开 Azure Portal（个人微软账号就能进）→「应用注册」→「新注册」\n2. 名称随便写，受支持的账户类型选「个人 Microsoft 账户」，直接点注册\n3. 进「身份验证」→「添加平台」→「移动和桌面应用程序」，勾上「启用公共客户端流」\n4. 回「概述」页复制「应用程序(客户端) ID」\n\n点「固化到打包配置」写进 package.json，之后你打出来的 EXE 谁都不用填。\n\n注意：不能用别人启动器注册的 ID，微软会吊销，那种「内置 ID」的包也容易被封。',
+      text: '1. 打开 Azure Portal（个人微软账号就能进）→「应用注册」→「新注册」\n2. 名称随便写，受支持的账户类型选「个人 Microsoft 账户」，直接点注册\n3. 进「身份验证」→「添加平台」→「移动和桌面应用程序」，勾上「启用公共客户端流」\n4. 回「概述」页复制「应用程序(客户端) ID」，粘到设置里点保存\n\n为什么要自己注册：这个 ID 代表「一个应用」，微软只认注册它的那个账号。启动器把它内置进去，等于把某个人的应用发给所有玩家用——微软发现后会停用，注册人和用的人都登不上。所以这里不内置，谁用谁注册，一次性的，之后一直有效。',
       buttons: [{ label: '知道了', value: true, cls: 'sm selected' }],
     }) });
     btns.append(open, help);
@@ -545,8 +569,10 @@ export function renderSettings(data, ctx) {
     } else if (tab === 'account') {
       body.append(msClientRow());
     } else {
-      body.append(wallpaperRow(), skinViewRow(), uiStyleRow(), aboutRow());
+      body.append(langRow(), wallpaperRow(), skinViewRow(), uiStyleRow(), aboutRow());
     }
+    // 切完标签页重画的是中文原文，这里立刻按当前语言补一遍
+    try { translateDom(body); } catch {}
   }
 
   buildTabs();

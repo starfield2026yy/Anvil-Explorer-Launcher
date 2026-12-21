@@ -57,7 +57,6 @@ const api = {
   imeState: () => ipcRenderer.invoke('ime:state'),
   imeApply: () => ipcRenderer.invoke('ime:apply'),
   skinPack: () => ipcRenderer.invoke('skin:pack'),
-  msWritePackage: (id) => ipcRenderer.invoke('ms:writePackage', id),
   openUrl: (url) => ipcRenderer.invoke('app:openUrl', url),
 
   // 模组加载器

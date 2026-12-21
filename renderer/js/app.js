@@ -8,6 +8,7 @@ import { renderLink } from './views/link.js';
 import { renderSettings } from './views/settings.js';
 import { renderInstance } from './views/instance.js';
 import { openSkinLibrary } from './views/skinlib.js';
+import { initLang, translateDom, getLang } from './i18n.js';
 
 export const state = {
   config: {},
@@ -50,6 +51,32 @@ const REPO_URL = 'https://github.com/starfield2026yy/Anvil-Explorer-Launcher';
 // 侧边栏左下角的三条杠：点名一个小浮层，再点一次收起。
 // 浮层挂在侧边栏外面（#side-pop，position:fixed），所以不会撑开或遮住导航。
 let sideMenuBound = false;
+/** 三条杠浮层里的几项；标签单独抽出来，切语言时可以重画 */
+const SIDE_ITEMS = [
+  { label: '用户', icon: 'user', run: () => navigate('accounts') },
+  { label: '皮肤库', icon: 'shirt', run: () => openSkinLibraryHere() },
+  { label: '官网', icon: 'globe', run: () => { try { window.ael.openUrl(SITE_URL); } catch {} } },
+  { label: '仓库', icon: 'repo', run: () => { try { window.ael.openUrl(REPO_URL); } catch {} } },
+];
+
+function renderSideMenu() {
+  const pop = document.getElementById('side-pop');
+  if (!pop) return;
+  pop.innerHTML = '';
+  for (const it of SIDE_ITEMS) {
+    const row = document.createElement('div');
+    row.className = 'sp-item';
+    row.setAttribute('role', 'menuitem');
+    row.tabIndex = 0;
+    row.innerHTML = `<svg class="icon" viewBox="0 0 24 24"><use href="#i-${it.icon}"/></svg><span>${it.label}</span>`;
+    const go = () => { try { pop.classList.remove('on'); } catch {} it.run(); };
+    row.addEventListener('click', go);
+    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    pop.appendChild(row);
+  }
+  try { translateDom(pop); } catch {}
+}
+
 function bindSideMenu() {
   if (sideMenuBound) return;
   const btn = document.getElementById('side-menu');
@@ -57,14 +84,8 @@ function bindSideMenu() {
   if (!btn || !pop) return;
   sideMenuBound = true;
 
-  const items = [
-    { label: '用户', icon: 'user', run: () => navigate('accounts') },
-    { label: '皮肤库', icon: 'shirt', run: () => openSkinLibraryHere() },
-    { label: '官网', icon: 'globe', run: () => { try { window.ael.openUrl(SITE_URL); } catch {} } },
-    { label: '仓库', icon: 'repo', run: () => { try { window.ael.openUrl(REPO_URL); } catch {} } },
-  ];
-  pop.innerHTML = '';
-  for (const it of items) {
+  renderSideMenu();
+  for (const it of SIDE_ITEMS) {
     const row = document.createElement('div');
     row.className = 'sp-item';
     row.setAttribute('role', 'menuitem');
@@ -170,12 +191,24 @@ export function navigate(page, data = null) {
     setTimeout(settle, 420);
   }
 
+  // 语言：新页面里的文字按当前语言补一遍（MutationObserver 也会兜底，这里先翻更稳）
+  try { translateDom(stage); } catch {}
+
   // 玻璃是按元素挂的：换页面等于换了一批按钮，这里显式补一次
   // （只靠 MutationObserver 会漏：观察器回调被合并时，新冒出来的胶囊可能没等到下一次扫描）
   if (window.__aelGlass && window.__aelGlass.syncGlass) {
     requestAnimationFrame(() => window.__aelGlass.syncGlass());
   }
 }
+
+// 语言从繁体切回简体时没有「繁→简」表可查，靠整页重画恢复原文
+window.addEventListener('ael:relanguage', () => {
+  // 侧边栏是启动时画一次的，切回简体要自己重画；再看当前页
+  try { renderNav(); } catch {}
+  try { renderSideMenu(); } catch {}
+  try { navigate(state.page, state.pageData); } catch {}
+  try { translateDom(document.body); } catch {}
+});
 
 export async function refresh(field) {
   if (field === 'accounts') state.accounts = (await W.getConfig('accounts')) || [];
@@ -307,6 +340,8 @@ async function boot() {
   });
 
   try {
+    // 语言先定下来，再画界面：不然会先闪一屏简体再跳成英文
+    initLang(state.config.language || 'zh-CN');
     applyWallpaper();
     applyUiStyle();
     renderNav();

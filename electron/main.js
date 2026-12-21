@@ -1008,7 +1008,7 @@ function registerIpc() {
 
   ipcMain.handle('accounts:msStart', async () => {
     const clientId = msClientRes().id;
-    if (!clientId) throw new Error('还没有配置微软 client_id。最好把它写进 package.json 的 ael.msClientId（打包后所有人免填），注册方法见「设置 → 账号与登录」');
+    if (!clientId) throw new Error('还没有填微软 client_id。启动器不内置这个 ID，需要你自己注册一个 Azure 应用（免费，30 秒），方法见「设置 → 账号与登录」');
     const d = await auth.startDeviceLogin(clientId);
     pendingMs = { clientId, deviceCode: d.deviceCode, startedAt: Date.now() };
     return { userCode: d.userCode, verificationUri: d.verificationUri, expiresIn: d.expiresIn, interval: d.interval, message: d.message };
@@ -1571,14 +1571,6 @@ function registerIpc() {
     list.unshift({ path: info.path, major: info.major, version: info.version, vendor: info.vendor, name: path.basename(info.path) });
     store.set('importedJava', list.slice(0, 20));
     return info;
-  });
-
-  // 把 client_id 固化成打包配置：填一次，之后打出来的 EXE 谁都不用再填
-  ipcMain.handle('ms:writePackage', (e, id) => {
-    const v = clientid.normalize(id);
-    if (!v) throw new Error('先填一个 client_id');
-    const p = clientid.writeToPackage(v);
-    return { path: p, id: v, restart: true };
   });
 
   ipcMain.handle('app:openUrl', (e, url) => {

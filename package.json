@@ -1,15 +1,12 @@
 {
   "name": "ael",
   "productName": "Anvil Explorer Launcher",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "homepage": "https://anvil-explorer-launcher.netlify.app/",
   "description": "AEL — Anvil Explorer Launcher",
   "main": "electron/main.js",
   "author": "STARFIELD STUDIO",
   "license": "AGPL-3.0-only",
-  "ael": {
-    "msClientId": ""
-  },
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win portable --x64",
