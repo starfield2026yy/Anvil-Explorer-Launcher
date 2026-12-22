@@ -44,7 +44,7 @@ const api = {
   msLoginStart: () => ipcRenderer.invoke('accounts:msStart'),
   msLoginPoll: () => ipcRenderer.invoke('accounts:msPoll'),
   msRefresh: (id) => ipcRenderer.invoke('accounts:msRefresh', id),
-  uploadSkin: (id, variant) => ipcRenderer.invoke('accounts:uploadSkin', id, variant),
+  applySkin: (id, srcPath, variant) => ipcRenderer.invoke('accounts:applySkin', id, srcPath, variant),
   saveSkin: (dataUrl) => ipcRenderer.invoke('skin:save', dataUrl),
 
   // 皮肤库：历史皮肤抽屉
@@ -116,6 +116,7 @@ const api = {
   onLaunchCrash: (cb) => ipcRenderer.on('launch:crash', (e, d) => cb(d)),
   onLaunchProgress: (cb) => ipcRenderer.on('launch:progress', (e, d) => cb(d)),
   onLaunchState: (cb) => ipcRenderer.on('launch:state', (e, d) => cb(d)),
+  onLaunchAuthWarn: (cb) => ipcRenderer.on('launch:authwarn', (e, d) => cb(d)),
 };
 
 contextBridge.exposeInMainWorld('ael', api);

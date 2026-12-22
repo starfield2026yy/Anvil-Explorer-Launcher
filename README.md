@@ -59,7 +59,7 @@ AEL/
 ├─ electron/
 │  ├─ main.js            窗口（无边框、仅关闭/最小化、记住尺寸）、本地资源服务、IPC
 │  ├─ preload.js         受控 API（contextIsolation）
-│  ├─ clientid.js        微软 client_id 取值（设置页手填 / 环境变量 AEL_CLIENT_ID）
+│  ├─ clientid.js        微软 client_id 取值与失败归类（内置三个轮流试 / 设置页手填 / 环境变量 AEL_CLIENT_ID；classify() 决定「该换 ID 还是换了也没用」）
 │  └─ core/
 │     ├─ store.js        JSON 配置，原子写入
 │     ├─ net.js          多源回退下载（BMCLAPI 优先）、SHA1 校验、并发池
@@ -109,13 +109,17 @@ AEL/
 - 开始页：人物整体独立立在壁纸正中（与右侧面板互不相干，可拖拽旋转、松手回弹、空闲慢转）；右侧窄面板内是放大的头部特写、昵称、账户类型、当前实例（真实方块图标 + 版本/加载器）与启动胶囊
 - 账号页：离线账户创建、账号卡片列表（选择圈 / 头像 / 名称 / 类型 / 皮肤·披风·重载·复制·删除）、右侧 3D 预览、皮肤与披风上传、模型切换
 - 崩溃诊断：启动失败时读 `crash-reports/` 最新一份，认内存不够 / 模组冲突 / Java 版本 / 显卡驱动 / 重复模组等十类原因，弹窗先给「一句结论 + 原因 + 怎么办」，原始堆栈收进「看原始日志」
+- 账号隔离：离线账号和微软账号的身份参数由 `authVars()` 一处产出，离线永远 `accessToken 0 / legacy / clientid 0 / xuid 0`，即便账号对象上残留正版字段也不会带出去；`accounts:update` 只接受 `name / skinPath / capePath / variant / skinSource`，改不了 `type` 和令牌。皮肤库会写明这次换到哪个账号。
+- 正版启动链路：启动前 `ensurePlayable`（刷新令牌 → 验证 `/minecraft/profile`）→ 带 `--userType msa --uuid <Mojang UUID> --accessToken <MC 令牌> --xuid <xuid> --clientid <client_id>` 启动；离线账号走 `--userType legacy --accessToken 0`，不碰微软接口。令牌 24 小时过期、refresh token 会轮换，轮换后立即落盘。
+- 换皮肤分两种账号：**微软正版账号走官方上传**（`POST /minecraft/profile/skins`，手臂模型一起提交，启动器和游戏里都变），离线账号只改本机文件。皮肤库、账号页上传皮肤、切换手臂模型三条路都走同一个接口。
 - 皮肤库：侧边栏三条杠与账号页「皮肤与披风」都能进。库里摆的是跟开始界面一样的 3D 模型（按住拖能转，松手停在当前角度；不转的时候暂停渲染，关掉库直接销毁），设置里可切回 2D 正面像，换过的皮肤自动攒进来，同名文件不多存；启动器自带的那几张带「内置」角标、不算你换过的；「新增」从电脑里选图（可多选）加进来，点一张确认后直接换到当前账号上
 - 版本页：5 个筛选胶囊（全部 / 其他 / Forge / NeoForge / Fabric，超出可横向滑动）、实例卡片、选择与删除（二次确认）
 - 下载页：分类胶囊、正式版/测试版/远古版/愚人节筛选、版本搜索、927 个版本列表、详情页（名称输入 + 加载器卡片 + 下载）、下载进度浮窗（隐藏/取消）
 - 原版安装：版本 JSON 合并 → 客户端 jar → 88 个库 → natives 解压 → 资源对象，全程 BMCLAPI 优先、SHA1 校验
 - 启动：自动挑选符合版本要求的 Java、拼 classpath 与参数、离线账号接本地 Yggdrasil
-- 设置页：Java 选择（内置 8/17/21/25 四套 Windows x64 Temurin JRE，可切本机/导入）、数据目录迁移、版本隔离开关、内存滑条、内置/自定义壁纸、界面语言（简体 / 繁體 / English）、皮肤库预览方式、输入法修复、皮肤诊断
-- 微软正版登录：OAuth 设备码流程（`devicecode` → Xbox Live → XSTS → `login_with_xbox` → `/minecraft/profile`），client_id 由玩家自己注册（设置页手填，或环境变量 `AEL_CLIENT_ID`），启动器不预置任何 ID
+- 语言：设置里一个下拉框，八种语言随切随生效（非中文的译文先覆盖界面骨架，缺条目回落英文）
+- 设置页：Java 选择（内置 8/17/21/25 四套 Windows x64 Temurin JRE，可切本机/导入）、数据目录迁移、版本隔离开关、内存滑条、内置/自定义壁纸、界面语言（简体中文 / 繁體中文 / English / 日本語 / 한국어 / Español / Русский / Français）、皮肤库预览方式、输入法修复、皮肤诊断
+- 微软正版登录：OAuth 设备码流程（`devicecode` → Xbox Live → XSTS → `login_with_xbox` → `/minecraft/profile`）。client_id 有两种来源，设置里一键切换：**内置标识**（默认，三个公开的微软应用标识按顺序试，某个被停用/限流/没有 XboxLive 权限就自动换下一个，三个都不行才报错并给出下一步）或**用自己的 ID**（Azure 免费注册，手填或环境变量 `AEL_CLIENT_ID`）。设置页附「什么时候该换 ID」对照表
 - 加载器安装：Fabric / Quilt 走 meta 接口拼库，Forge / NeoForge 跑官方 installer（maven 目录按「游戏版本-加载器版本」拼，Java 版本跟着游戏版本走），OptiFine 走独立流程；`inheritsFrom` 合并修复了 Fabric 的 `ClassNotFound`
 - 内容下载：Modrinth 搜索/详情/下载（真实封面、作者、下载量、来源徽章、分页），实例内模组/世界/资源包/光影四个子页
 - 整合包导入：`.mrpack` / CurseForge / MultiMC·Prism / HMCL 等普通 zip 一个入口，自动装原版 + 加载器；包内无版本时当场选版本和加载器
@@ -193,7 +197,9 @@ AEL/
 
 这些不是"留位等做"，是明知的前提或有意的取舍：
 
-- **微软登录要自备 client_id**。微软要求每个登录方有自己的 Azure 应用，社区传的公共 ID（`00000000402b5328`）已被停用，实测返回 `AADSTS700016`。所以第一次要注册一个（个人账号即可，勾"启用公共客户端流"，约 30 秒），填进「设置 → 账号与登录」。这个包是发给别的玩家玩的，**故意不内置任何 client_id**：内置等于把某个人的 Azure 应用分给所有人用，微软发现会停用，注册人和玩家一起登不上。
+- **微软登录默认用内置标识，也可以换成自己的**。微软要求每次登录带一个「属于某个 Azure 应用」的 client_id。启动器内置三个公开的微软应用标识，登录时按 1→2→3 顺序试：`invalid_client` / `AADSTS700016`（被停用）、`invalid_scope`（没有 XboxLive 权限）、`429`（限流）、`5xx`（服务端抽了）都算「换 ID 能救」，自动换下一个；三个全被拒绝会明确告诉你这是标识的问题、不是你账号的问题，并给出「等几小时」和「切到自己的 ID」两条路。
+  换 ID 救不了的情况也说清楚了（设置页那张表）：`expired_token`（验证码超时）、`authorization_declined`（你点了拒绝）、`bad_verification_code`（输错验证码）是用户侧的；XSTS 的 `2148916233` / `2148916235` / `2148916238` 是账号问题（没建 Xbox 档案、地区不支持、未成年）；`profile 404` 是没买游戏。
+  想更稳就自己注册一个，在「设置 → 账号与登录」把来源切成「用自己的 ID」再填进去。但这步的门槛不在启动器：新建 Azure 应用要求能在某个租户里注册并验证订阅，个人 Microsoft 账号基本走不通（要建租户、要绑信用卡），微软的免费开发者沙盒也已停止公开申请，所以设置页那个按钮是「为什么你可能填不了」——解释清楚，而不是把你送去撞「没有访问权限」。有公司/学校租户的人可以在那边注册后把 ID 填进来。内置标识是公开的公共资源，不保证永久可用，这是为什么留了这个开关。
 - **CurseForge 需要自己的 API Key**。装了 Key 就能按 `manifest.json` 里的 projectID/fileID 自动下模组；没装 Key 时这类整合包仍会导入并装好原版与加载器，只是模组跳过。按本地 jar 指纹反查 CurseForge 项目（Murmur2 哈希）还没做。
 - **OptiFine 不代下**：授权原因，启动器只负责在装好后合并启动参数，jar 需要自己放进 `mods`。
 - **很新的版本上皮肤注入可能失效**。`authlib-injector` 依赖 authlib 的类签名，26.x 这类大改版上 patch 可能打不到（诊断里表现为"客户端一次 profile 都没请求"）。这种时候靠本地资源包兜底，保证自己看得到自己的皮肤。
@@ -313,7 +319,7 @@ Java 探测里 `spawn` 在路径非法（JAVA_HOME 指到目录、半装残留�
 4. `api.minecraftservices.com/authentication/login_with_xbox` → `/minecraft/profile`
 5. 自动下载官方皮肤贴图；token 过期前用 `refresh_token` 静默续期，启动前刷新一次
 
-**client_id 必须你自己注册**（Azure → 应用注册 → 移动和桌面应用程序 → 启用公共客户端流），填在「设置 → 账号与登录」（只存本机配置）。没有它登录入口会直接引导你去配置，不会假装能用；启动器也不会塞一个内置 ID 冒充能用。
+**client_id 默认用内置标识，也可以自己注册**。默认三个公开标识轮流试（设置页列出完整 ID，可复制）；切换成「用自己的 ID」后必须自己注册（Azure → 应用注册 → 移动和桌面应用程序 → 启用公共客户端流），只存本机配置。选「用自己的 ID」又没填时，登录入口会直接引导你去配置，不会假装能用。
 
 ## 联机（陶瓦联机 Terracotta）
 

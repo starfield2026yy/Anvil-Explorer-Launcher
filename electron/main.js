@@ -611,7 +611,12 @@ function registerIpc() {
       version: ver.version,
       build: ver.build,
       license: 'AGPL-3.0-only',
-      config: (() => { const c = { ...store.get() }; delete c.accounts; return { ...c, msClientId: msClientRes().id, msClientIdSource: msClientRes().source }; })(),
+      config: (() => {
+        const c = { ...store.get() };
+        delete c.accounts;
+        const r = msClientRes();
+        return { ...c, msClientId: r.id, msClientIdSource: r.source, msIdMode: r.mode, msBuiltinIds: clientid.builtinList() };
+      })(),
       wallpapers,
       accounts: accounts(),
       instances: readInstances(),
@@ -619,6 +624,8 @@ function registerIpc() {
       gameDir: gameDir(),
       msClientId: msClientRes().id,
       msClientIdSource: msClientRes().source,
+      msIdMode: msClientRes().mode,
+      msBuiltinIds: clientid.builtinList(),
       terracotta: { ready: false, attribution: terracotta.ATTR },
       versions: { release: [], snapshot: [], old: [] },
     };
@@ -772,8 +779,24 @@ function registerIpc() {
   });
 
   ipcMain.handle('accounts:update', (e, id, patch) => {
-    const p = { ...patch };
-    // 皮肤/披风落到数据目录里再记路径，别把外部临时路径写进配置
+    const acc = accounts().find((a) => a.id === id);
+    if (!acc) throw new Error('找不到这个账号');
+    // 白名单：type / id / accessToken / refreshToken / clientId / xuid 一律不接受，
+    // 否则一次误传就能把离线账号「变成」正版账号，或者把正版参数拼到离线账号上
+    const ALLOWED = ['name', 'skinPath', 'capePath', 'variant', 'skinSource'];
+    const p = {};
+    for (const k of ALLOWED) if (patch && patch[k] !== undefined) p[k] = patch[k];
+    if (p.variant !== undefined) p.variant = p.variant === 'slim' ? 'slim' : 'classic';
+    if (p.name !== undefined) {
+      const n = String(p.name || '').trim();
+      if (!n) throw new Error('昵称不能为空');
+      if (n.length > 16) throw new Error('昵称不能超过 16 个字符');
+      p.name = n;
+    }
+    // 正版账号的皮肤和模型必须走上传：只改本地 skinPath 会让启动器显示的和游戏里不一致
+    if (acc.type === 'microsoft' && (p.skinPath !== undefined || p.variant !== undefined)) {
+      throw new Error('正版账号换皮肤要上传到账号（游戏里才生效），请用「上传皮肤」或皮肤库里的那张卡片');
+    }
     if (p.skinPath) p.skinPath = adoptFile(p.skinPath, 'skins', `skin-${id}.png`);
     if (p.capePath) p.capePath = adoptFile(p.capePath, 'capes', `cape-${id}.png`);
     const list = accounts().map((a) => (a.id === id ? { ...a, ...p } : a));
@@ -1006,12 +1029,35 @@ function registerIpc() {
 
   let pendingMs = null;
 
+  // 依次用 chain 里的 ID 申请设备码：某个被停用/限流就换下一个，全部失败才报错（人话）
+  async function applyDeviceCode(chain, fromIndex, tried) {
+    for (let i = fromIndex; i < chain.length; i += 1) {
+      const clientId = chain[i];
+      try {
+        const d = await auth.startDeviceLogin(clientId);
+        pendingMs = { clientId, chain, index: i, deviceCode: d.deviceCode, startedAt: Date.now(), tried };
+        return {
+          userCode: d.userCode, verificationUri: d.verificationUri, expiresIn: d.expiresIn,
+          interval: d.interval, message: d.message, index: i, total: chain.length, switched: tried.length > 0,
+        };
+      } catch (e) {
+        const c = clientid.classify(e, 'start');
+        tried.push({ id: clientId, code: c.code, why: c.text });
+        if (!c.switchable) throw new Error(c.text);
+      }
+    }
+    throw new Error(clientid.allFailedText(tried, msClientRes().mode));
+  }
+
   ipcMain.handle('accounts:msStart', async () => {
-    const clientId = msClientRes().id;
-    if (!clientId) throw new Error('还没有填微软 client_id。启动器不内置这个 ID，需要你自己注册一个 Azure 应用（免费，30 秒），方法见「设置 → 账号与登录」');
-    const d = await auth.startDeviceLogin(clientId);
-    pendingMs = { clientId, deviceCode: d.deviceCode, startedAt: Date.now() };
-    return { userCode: d.userCode, verificationUri: d.verificationUri, expiresIn: d.expiresIn, interval: d.interval, message: d.message };
+    const res = msClientRes();
+    const chain = (res.chain || []).filter(Boolean);
+    if (!chain.length) {
+      throw new Error(res.mode === 'custom'
+        ? '现在用的是「我自己的 ID」，但还没有填。到「设置 → 账号与登录」填一个，或把来源切回「内置标识」。'
+        : '启动器里没有可用的微软应用标识，请到「设置 → 账号与登录」检查。');
+    }
+    return applyDeviceCode(chain, 0, []);
   });
 
   ipcMain.handle('accounts:msPoll', async () => {
@@ -1026,9 +1072,20 @@ function registerIpc() {
     } catch (e) {
       if (e.code === 'authorization_pending') return { pending: true };
       if (e.code === 'slow_down') return { pending: true, slow: true };
-      if (e.code === 'expired_token') { pendingMs = null; throw new Error('设备码已过期，请重新开始登录'); }
-      if (e.code === 'authorization_declined') { pendingMs = null; throw new Error('你取消了授权'); }
-      throw e;
+      const c = clientid.classify(e, 'poll');
+      // 轮询阶段被判「这个标识不能用了」：设备码是和 ID 绑死的，只能换 ID 重新申请一套
+      if (c.switchable && pendingMs.chain && pendingMs.index + 1 < pendingMs.chain.length) {
+        const tried = [...(pendingMs.tried || []), { id: pendingMs.clientId, code: c.code, why: c.text }];
+        const next = await applyDeviceCode(pendingMs.chain, pendingMs.index + 1, tried);
+        return { pending: true, restarted: next };
+      }
+      if (c.switchable) {
+        const tried = [...((pendingMs && pendingMs.tried) || []), { id: pendingMs && pendingMs.clientId, code: c.code, why: c.text }];
+        pendingMs = null;
+        throw new Error(clientid.allFailedText(tried, msClientRes().mode));
+      }
+      pendingMs = null;
+      throw new Error(c.text);
     }
     const acc = await auth.finishLogin({ clientId: pendingMs.clientId, tokens });
     if (acc.skinUrl) {
@@ -1059,7 +1116,24 @@ function registerIpc() {
     const acc = list.find((a) => a.id === id);
     if (!acc || acc.type !== 'microsoft') throw new Error('不是微软账号');
     if (acc._locked) throw new Error(LOCKED_MSG);
-    const fresh = await auth.ensureFresh(acc);
+    // 老账号可能存着某个内置 ID：那个 ID 被停用后，刷新会失败，这里自动换一个内置 ID 再试
+    let fresh;
+    try {
+      fresh = await auth.ensureFresh(acc);
+    } catch (e) {
+      const c = clientid.classify(e, 'poll');
+      const ids = clientid.builtinList().map((v) => v.id);
+      const usedBuiltin = ids.includes(String(acc.clientId || '').toLowerCase());
+      if (!c.switchable) throw new Error(c.text);
+      if (!usedBuiltin || !acc.refreshToken) throw new Error(e.message || c.text);
+      let ok = null;
+      for (const id of ids) {
+        if (id === acc.clientId) continue;
+        try { ok = await auth.ensureFresh({ ...acc, clientId: id }); break; } catch {}
+      }
+      if (!ok) throw new Error(clientid.allFailedText([{ code: c.code }], 'builtin'));
+      fresh = ok;
+    }
     if (fresh.skinUrl) {
       try {
         const dest = path.join(userRoot(), 'media', 'skins', `ms-${fresh.uuid}.png`);
@@ -1071,21 +1145,30 @@ function registerIpc() {
     return fresh;
   });
 
-  ipcMain.handle('accounts:uploadSkin', async (e, id, variant) => {
-    const acc = accounts().find((a) => a.id === id);
-    if (!acc || acc.type !== 'microsoft') throw new Error('只有微软正版账号能上传皮肤');
-    const r = await dialog.showOpenDialog(win, {
-      title: '选择皮肤图片',
-      filters: [{ name: 'PNG', extensions: ['png'] }],
-      properties: ['openFile'],
-    });
-    if (r.canceled || !r.filePaths[0]) return null;
-    const fresh = await auth.ensureFresh(acc);
-    await auth.uploadSkin(fresh, r.filePaths[0], variant || acc.variant || 'classic');
-    const saved = writeMedia('skins', r.filePaths[0]);
-    const list = accounts().map((a) => (a.id === id ? { ...a, skinPath: saved } : a));
-    saveAccounts(list);
-    return { path: saved, dataUrl: toDataUrl(saved) };
+  // 换皮肤的唯一入口：微软账号必须走正版（上传到 Mojang），离线账号只改本机文件。
+  // 以前不管什么账号都只改 skinPath，微软账号就会出现「启动器里换了、游戏里没变」。
+  ipcMain.handle('accounts:applySkin', async (e, id, srcPath, variant) => {
+    const list = accounts();
+    const acc = list.find((a) => a.id === id);
+    if (!acc) throw new Error('找不到这个账号，列表可能刚被改过，刷新一下再试');
+    if (!srcPath || !fs.existsSync(srcPath)) throw new Error('皮肤文件不在原来的位置了（可能被移动或删掉）。重新选一张。');
+    const v = variant === 'slim' ? 'slim' : 'classic';
+    // 离线账号直接用原路径（皮肤库/媒体目录里的文件本来就稳定），不重复复制；
+    // 微软账号要先拷一份稳定的本地文件再上传，上传和预览都用它
+    const saved = acc.type === 'microsoft' ? writeMedia('skins', srcPath) : srcPath;
+    if (acc.type === 'microsoft') {
+      // 错误文案统一由上面的 ipcMain.handle 包装层翻成人话，这里不重复处理
+      const fresh = await auth.ensureFresh(acc);
+      await auth.uploadSkin(fresh, saved, v);
+      // 顺序很重要：fresh 里有刚轮换过的 refresh token 和新的 access token，
+      // 让 acc 盖上去会把它们写回旧值 —— 下次启动就又过期了
+      const next = { ...acc, ...fresh, skinPath: saved, variant: v, skinSource: 'mojang', skinUploadedAt: Date.now() };
+      saveAccounts(list.map((a) => (a.id === id ? next : a)));
+      return { account: next, uploaded: true };
+    }
+    const next = { ...acc, skinPath: saved, variant: v, skinSource: 'local' };
+    saveAccounts(list.map((a) => (a.id === id ? next : a)));
+    return { account: next, uploaded: false };
   });
 
   /* ---------------- 模组加载器 ---------------- */
@@ -1734,7 +1817,16 @@ function registerIpc() {
     };
     // 启动过程中挂一个观察者：从 JVM 输出里判断游戏窗口到底出来没有
     let logTail = null;
+    // 静默失败的守门人：令牌不对时游戏照样启动、单机照常玩，只有进服务器才会被踢
+    // 「Failed to verify username」。玩家不会想到是令牌，只会觉得联机有毛病 — 这里主动说。
+    const AUTH_WARN_RE = /Failed to verify username|Invalid session|Invalid token|User not authenticated|Failed to login: Invalid|authentication servers? (are )?down/i;
+    let authWarned = false;
+    let authAccountType = ''; // 在下面确定账号后再填，避免 log() 早于 acc 初始化就报 TDZ
     const log = (t) => {
+      if (!authWarned && authAccountType === 'microsoft' && AUTH_WARN_RE.test(String(t))) {
+        authWarned = true;
+        try { win.webContents.send('launch:authwarn', { line: String(t).slice(0, 400) }); } catch {}
+      }
       try { win.webContents.send('launch:log', { text: t }); } catch {}
       if (logTail) { try { logTail(t); } catch {} }
       pendingLog.push(`[${new Date().toISOString()}] ${t}`);
@@ -1745,16 +1837,37 @@ function registerIpc() {
     // 点了就先亮起来：鉴权、找 Java、解 natives 都在这一段，可能要好几秒
     publishLaunchState({ state: 'launching', instanceId: id, pid: 0 });
     const instMeta = readInstances().find((i) => i.id === id) || {};
-    const accId = instMeta.accountId || store.get('selectedAccount');
-    let acc = accounts().find((a) => a.id === accId);
+    // 账号解析：实例绑了账号就用它，绑的账号被删了/没绑就用「当前选中的」。
+    // 全程只用这个 acc 对象，不再混用 selectedAccount，避免正版/离线参数串到一起。
+    const instAccId = instMeta.accountId || '';
+    let acc = instAccId ? accounts().find((a) => a.id === instAccId) : null;
+    if (!acc) {
+      const fallback = accounts().find((a) => a.id === store.get('selectedAccount')) || accounts()[0] || null;
+      if (instAccId && fallback) log(`这个实例原本绑的账号已经不存在了，改用「${fallback.name}」启动（可以到实例设置里重新指定）`);
+      acc = fallback;
+    }
+    authAccountType = acc ? acc.type : '';
     if (!acc) throw new Error('请先添加或选择一个账号');
+    log(`账号：${acc.name}（${acc.type === 'microsoft' ? '微软正版' : '离线'}）`);
     if (acc.type === 'microsoft') {
       if (acc._locked) throw new Error(LOCKED_MSG);
       try {
-        acc = await auth.ensureFresh(acc);
+        // 启动前真去验一次：刷新令牌 + 问 profile。三种常见情况分别给一句能照做的话，
+        // 不要等玩家进服务器被踢「Failed to verify username」才发现
+        acc = await auth.ensurePlayable(acc);
         saveAccounts(accounts().map((a) => (a.id === acc.id ? acc : a)));
       } catch (err) {
-        throw new Error('微软登录已失效，请重新登录：' + err.message);
+        const kind = err && err.kind;
+        if (kind === 'no-game') {
+          throw new Error('这个微软账号没有购买 Minecraft: Java Edition：正版启动需要拥有游戏。换一个有游戏的账号，或者用离线账号玩（离线能单机，但进不了正版服务器）。');
+        }
+        if (kind === 'relogin') {
+          throw new Error('微软登录凭据失效了，需要重新登录一次（改过密码、超过 90 天没用、或者在别处撤销过授权都会这样）。到「账号管理」重新登录，存档和设置都不受影响。');
+        }
+        if (kind === 'network') {
+          throw new Error('连不上微软登录服务器，暂时没法验证这个账号：检查网络（或代理）后再启动。离线账号不受影响。');
+        }
+        throw new Error('启动前的账号检查没通过：' + (err.message || err));
       }
     }
 
@@ -1860,6 +1973,8 @@ function registerIpc() {
           uuid: acc.uuid.replace(/-/g, ''),
           type: acc.type,
           accessToken: acc.type === 'microsoft' ? acc.accessToken : '0',
+          clientId: acc.type === 'microsoft' ? (acc.clientId || '') : '',
+          xuid: acc.type === 'microsoft' ? (acc.xuid || '') : '',
         },
         jvmFromSkin,
         userType: useMsa ? 'msa' : undefined,

@@ -125,7 +125,12 @@ function bindSideMenu() {
  * 三条杠里的「皮肤库」：皮肤是挂在账号上的，没账号就没地方换，先领去建号。
  */
 export function openSkinLibraryHere() {
-  const acc = state.accounts.find((a) => a.id === state.config.selectedAccount) || state.accounts[0];
+  // 三条杠里的皮肤库：目标是「当前这个实例真正会用到的账号」，
+  // 而不是「账号列表里被点亮的那个」——两者可以不一样（实例可以单独绑账号）。
+  const inst = (state.instances || []).find((i) => i.id === state.config.selectedInstance) || {};
+  const wanted = inst.accountId || state.config.selectedAccount;
+  let acc = state.accounts.find((a) => a.id === wanted);
+  if (!acc) acc = state.accounts.find((a) => a.id === state.config.selectedAccount) || state.accounts[0];
   if (!acc) {
     toast('先去「用户」里建一个账号，皮肤要换到账号上');
     navigate('accounts');
@@ -133,6 +138,8 @@ export function openSkinLibraryHere() {
   }
   openSkinLibrary({
     accountId: acc.id,
+    accountName: acc.name,
+    accountType: acc.type,
     variant: acc.variant || 'classic',
     currentPath: acc.skinPath || '',
     mode: state.config.skinlibView === '2d' ? '2d' : '3d',

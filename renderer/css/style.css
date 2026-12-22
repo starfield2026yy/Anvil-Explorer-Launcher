@@ -87,10 +87,10 @@ svg.icon path, svg.icon circle, svg.icon rect {
 .win-btn:active { transform: scale(.96); }
 .win-btn.close:hover { background: linear-gradient(180deg, rgba(255, 92, 92, .92), rgba(226, 60, 60, .92)); color: #fff; border-color: rgba(255, 255, 255, .5); }
 
-/* 英文界面：导航文字比中文长，侧边栏放宽一点、字号收一点，别把字挤掉 */
-html[lang="en"] { --sidebar-w: 132px; }
-html[lang="en"] .nav .capsule { font-size: 12.5px; padding: 0 11px; }
-html[lang="en"] .nav .capsule .icon { width: 15px; height: 15px; }
+/* 非中文界面：导航文字比中文长，侧边栏放宽一点、字号收一点，别把字挤掉 */
+html:not([lang="zh-CN"]):not([lang="zh-Hant"]) { --sidebar-w: 138px; }
+html:not([lang="zh-CN"]):not([lang="zh-Hant"]) .nav .capsule { font-size: 12.5px; padding: 0 11px; }
+html:not([lang="zh-CN"]):not([lang="zh-Hant"]) .nav .capsule .icon { width: 15px; height: 15px; }
 
 /* ---------------- 侧边栏 ---------------- */
 .sidebar {
@@ -254,9 +254,45 @@ html[lang="en"] .nav .capsule .icon { width: 15px; height: 15px; }
   transition: opacity .18s ease;
 }
 .capsule:hover { transform: scale(1.045); }
+
+/* 语言下拉：一个胶囊 + 箭头，点开一张小列表 */
+.lang-dd { position: relative; flex: 0 0 auto; }
+.lang-btn { gap: 6px; }
+.lang-btn .icon { width: 13px; height: 13px; opacity: .55; transition: transform .18s ease; }
+.lang-dd.on .lang-btn .icon { transform: rotate(180deg); }
+.lang-menu {
+  position: fixed;
+  min-width: 178px;
+  padding: 6px;
+  border-radius: 15px;
+  /* 列表要能看清每一项，所以底色是几乎不透明的白，只留一点玻璃质感 */
+  background: #fdfdfe;
+  border: 1px solid rgba(255, 255, 255, .9);
+  box-shadow: inset 0 1px 0 #fff, 0 18px 40px rgba(10, 12, 18, .18);
+  z-index: 90;
+  max-height: 306px;
+  overflow-y: auto;
+}
+.lang-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.lang-item:hover { background: rgba(20, 21, 24, .07); }
+.lang-item.on { background: rgba(20, 21, 24, .9); color: #fff; }
+.lang-item .icon { width: 14px; height: 14px; }
 /* 侧边栏里的胶囊贴着内边距走，放大比例收一点，悬停时也不会顶到侧边栏边缘 */
 .nav .capsule { width: calc(100% - 2px); align-self: center; }
-.nav .capsule:hover { transform: scale(1.03); }
 .capsule:active {
   transform: scale(.965);
   background: linear-gradient(180deg, rgba(26, 27, 31, 0.90), rgba(14, 15, 19, 0.86));
@@ -1262,3 +1298,33 @@ html[data-ui="glass"] [data-glass-host] .icon { opacity: .95; }
 .crash-foot { margin-top: 10px; font-size: 11px; color: rgba(24,25,29,.4); }
 /* 崩溃弹窗内容短，不需要那条「盖住滚动内容」的渐变，免得中间出现一道白带 */
 .crash-modal .modal-actions { position: static; background: none; margin-top: 14px; padding: 0; margin-bottom: 0; }
+
+/* 微软 client_id：内置标识列表 + 「什么时候该换 ID」表 */
+.ms-ids { display: flex; flex-direction: column; gap: 6px; }
+.ms-id {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; border-radius: 12px;
+  background: rgba(0, 0, 0, 0.035);
+}
+.ms-id-n {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 11px; font-weight: 600; color: #6b6b70;
+  background: #fff;
+}
+.ms-id code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; color: #23232a; word-break: break-all;
+}
+.ms-id-note { margin-left: auto; flex: none; font-size: 11px; color: #8b8b92; }
+.ms-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ms-table th, .ms-table td {
+  text-align: left; padding: 8px 10px; vertical-align: top;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+}
+.ms-table th { font-weight: 600; color: #4a4a52; white-space: nowrap; }
+.ms-table td:first-child, .ms-table td:last-child { white-space: nowrap; }
+.ms-table code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px; color: #b4443c; word-break: break-word;
+}

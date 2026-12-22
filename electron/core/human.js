@@ -52,6 +52,8 @@ const RULES = [
   [/2148916233/, '这个微软账号还没建 Xbox 档案：先去 xbox.com 用同一个账号登录建一次，再回来登录。'],
   [/2148916238/, '这是未成年账号，需要家长在微软家庭里同意之后才能登录。'],
   [/2148916235/, '这个地区不支持 Xbox Live：换个网络环境（比如手机热点）再试。'],
+  [/AADSTS700016|invalid_client|unauthorized_client/i, '微软把这个应用标识停用了（AADSTS700016 / invalid_client）：这是「用哪个 ID 登录」的问题，不是你的账号问题。启动器会自动换下一个内置标识；全都不行就到「设置 → 账号与登录」换成你自己的 ID。'],
+  [/invalid_scope/i, '这个应用标识没有 XboxLive 登录权限（invalid_scope）：换下一个标识就好，启动器会自己试。'],
   [/没有购买 Minecraft/i, '这个微软账号没买过 Minecraft: Java Edition：换有游戏的账号，或者先用离线账号玩。'],
   [/登录凭据已过期|refreshToken/i, '登录过期了：到「用户」里重新用微软账号登录一次。'],
 ];

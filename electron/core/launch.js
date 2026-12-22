@@ -76,6 +76,45 @@ async function ensureJava(required, configured, userRoot, onProgress = () => {},
  *   id, dir, javaPath, maxMemory, account {name, uuid, type, accessToken}, extraJvmArgs, extraGameArgs, jvmFromSkin
  * }
  */
+/**
+ * 账号 → 启动用的身份参数。这里是「离线」和「正版」唯一的接缝，所以卡得很死：
+ *   · 是否正版只看 account.type，不看有没有残留字段；
+ *   · 正版：带真实 accessToken / xuid / clientid，userType 默认 msa；
+ *   · 离线：accessToken 一律 '0'，xuid 和 clientid 一律 '0'，
+ *     哪怕这个账号对象上曾经留下过正版字段也不许带出去（带出去就是拿正版身份冒充离线，
+ *     或者反过来——两种都会让玩家在服务器上被踢，却看不出原因）。
+ *   · 正版账号如果连 accessToken 都没有，宁可报错也不要用 '0' 硬启动。
+ */
+function authVars(account, userTypeOverride) {
+  const isMsa = account.type === 'microsoft';
+  if (isMsa) {
+    const token = String(account.accessToken || '').trim();
+    if (!token || token === '0') {
+      throw new Error('这个正版账号没有可用的登录令牌，没法以正版身份启动。到「账号管理」重新登录一次。');
+    }
+    return {
+      auth_player_name: account.name,
+      auth_uuid: account.uuid,
+      auth_access_token: token,
+      auth_session: token,
+      user_type: userTypeOverride || 'msa',
+      clientid: account.clientId || '0',
+      auth_xuid: account.xuid || '0',
+    };
+  }
+  return {
+    auth_player_name: account.name,
+    auth_uuid: account.uuid,
+    auth_access_token: '0',
+    auth_session: '0',
+    // 离线默认 legacy：客户端不会去请求微软接口。装了 authlib-injector 时由调用方传 mojang/msa，
+    // 让注入器接管 profile，这条路径仍然不带任何正版凭据。
+    user_type: userTypeOverride || 'legacy',
+    clientid: '0',
+    auth_xuid: '0',
+  };
+}
+
 async function launch(o) {
   const { id, dir, maxMemory = 4096, account, extraJvmArgs = [], extraGameArgs = [], jvmFromSkin = [], onLog = () => {} } = o;
   const versionDir = path.join(dir, 'versions', id);
@@ -185,16 +224,8 @@ async function launch(o) {
     assets_root: assetsRoot,
     game_assets: assetsRoot,
     assets_index_name: assetIndex,
-    auth_player_name: account.name,
-    auth_uuid: account.uuid,
-    auth_access_token: account.accessToken || '0',
-    auth_session: account.accessToken || '0',
-    // 离线账号默认 mojang：legacy 类型下客户端不走标准 profile 拉取。
-    // 装了 authlib-injector 时由调用方传 msa，与 FCL 的做法一致
-    user_type: o.userType || (account.type === 'microsoft' ? 'msa' : 'mojang'),
+    ...authVars(account, o.userType),
     user_properties: '{}',
-    clientid: '0',
-    auth_xuid: '0',
     resolution_width: 1280,
     resolution_height: 720,
   };
@@ -261,4 +292,4 @@ async function launch(o) {
   return { pid: child.pid, process: child, args, tail, java: javaExe };
 }
 
-module.exports = { launch, javaFits, ensureJava };
+module.exports = { launch, javaFits, ensureJava, authVars };

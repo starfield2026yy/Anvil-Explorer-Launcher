@@ -29,6 +29,19 @@ if (W.onLaunchProgress) {
 // 游戏一启动就崩：先说人话（为什么崩、怎么办），原始日志收进第二个弹窗，别一上来糊一脸堆栈
 const escLog = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// 服务器说「验证不了你」：令牌不对，但游戏本身跑得起来，所以不会崩、不会报错。
+// 这种情况必须主动提示，否则玩家只会以为联机坏了 / 服务器抽了。
+if (W.onLaunchAuthWarn) {
+  W.onLaunchAuthWarn(({ line } = {}) => {
+    modal({
+      title: '服务器没认出你是谁',
+      text: '游戏起来了、单机能玩，但联机时服务器拒绝了你的登录身份（日志里是 “Failed to verify username”）。\n\n常见原因只有一个：这个微软账号的登录凭据已经有问题了——改过密码、超过 90 天没登录、在别处撤销过授权，或者游戏启动时令牌刚好过期。\n\n怎么办：到「账号管理」把微软账号重新登录一次，再启动。存档、设置、皮肤都不受影响。\n\n如果你用的是离线账号，那服务器本来就不认（离线身份只能进正版验证关掉的服务器），这不是 bug。',
+      cls: 'crash-modal',
+      buttons: [{ label: '去重新登录', value: 'acc', cls: 'sm selected' }, { label: '知道了', value: null, cls: 'sm' }],
+    }).then((v) => { if (v === 'acc') navigate('accounts'); });
+  });
+}
+
 if (W.onLaunchCrash) {
   W.onLaunchCrash(({ code, tail, diagnosis }) => {
     const d = diagnosis || {};
@@ -69,8 +82,14 @@ if (W.onLaunchCrash) {
 }
 
 export function renderStart(data, ctx) {
-  const acc = state.accounts.find((a) => a.id === state.config.selectedAccount);
   const inst = state.instances.find((i) => i.id === state.config.selectedInstance) || state.instances[0];
+  // 这里显示的必须是「这个实例真正会用来启动的账号」，否则页面写着一个号、
+  // 启动时用另一个号，玩家会以为参数串了（实例可以单独绑账号）
+  const boundId = (inst && inst.accountId) || '';
+  const acc = state.accounts.find((a) => a.id === boundId)
+    || state.accounts.find((a) => a.id === state.config.selectedAccount)
+    || null;
+  const showingBound = !!(boundId && acc && acc.id === boundId && boundId !== state.config.selectedAccount);
 
   const page = document.createElement('div');
   page.className = 'start-page';
@@ -100,7 +119,9 @@ export function renderStart(data, ctx) {
 
   const type = document.createElement('p');
   type.className = 'start-type';
-  type.textContent = acc ? (acc.type === 'microsoft' ? '微软账户' : '离线账户') : '点头像添加账号';
+  type.textContent = acc
+    ? (acc.type === 'microsoft' ? '微软账户' : '离线账户') + (showingBound ? ' · 本实例指定' : '')
+    : '点头像添加账号';
 
   // 皮肤文件丢了（外部路径失效）时这里也说一句，别等玩家自己发现
   const skinWarn = document.createElement('p');

@@ -137,13 +137,14 @@ function loadImage(url) {
   });
 }
 
-export async function openSkinLibrary({ accountId, variant = 'classic', currentPath = '', mode = '3d', onApplied = null } = {}) {
+export async function openSkinLibrary({ accountId, accountName = '', accountType = '', variant = 'classic', currentPath = '', mode = '3d', onApplied = null } = {}) {
   const root = document.getElementById('modal-root');
   if (!root) return;
 
   root.classList.add('on');
   const wrap = el(`<div class="modal skin-modal">
     <h3>皮肤库</h3>
+    <p class="skin-sub skin-target"></p>
     <p class="skin-sub">换过的皮肤都在这儿。${mode === '2d' ? '看的是渲染出来的正面像。' : '按住可以拖着转，松手就停在当前角度。'}点一个就能换到当前账号上；同名文件只会存一份。带「内置」标的是启动器自带的那几张，不是你换过的。</p>
     <div class="skin-tools"></div>
     <div class="skin-grid"></div>
@@ -151,6 +152,15 @@ export async function openSkinLibrary({ accountId, variant = 'classic', currentP
   </div>`);
   const grid = wrap.querySelector('.skin-grid');
   const tools = wrap.querySelector('.skin-tools');
+  // 说清楚这张皮肤会换到哪个账号上：账号页、三条杠都能进这里，
+  // 而「当前选中的账号」和「这个实例要用的账号」不一定是同一个
+  if (accountName) {
+    const official = accountType === 'microsoft';
+    wrap.querySelector('.skin-target').textContent =
+      `换到：${accountName}（${official ? '微软正版账号 · 会直接上传到你账号，游戏里也生效' : '离线账号 · 只改本机文件'}）`;
+  } else {
+    wrap.querySelector('.skin-target').remove();
+  }
 
   const viewers = [];
   const close = (v) => {
@@ -283,12 +293,16 @@ export async function openSkinLibrary({ accountId, variant = 'classic', currentP
       });
       if (!ok) return;
       try {
-        await W.updateAccount(accountId, { skinPath: item.path });
-        toast(`已换成「${item.name}」，下次启动生效`);
+        // 微软账号必须走正版上传（游戏只认账号上的皮肤），离线账号只改本机文件
+        const v = (slim === null ? guessSlim() : slim) ? 'slim' : 'classic';
+        const r = await W.applySkin(accountId, item.path, v);
+        toast(r && r.uploaded
+          ? `已上传到你账号：「${item.name}」，进游戏也是这个皮肤`
+          : `已换成「${item.name}」，下次启动生效`);
         if (onApplied) await onApplied(item);
         close(true);
       } catch (e) {
-        toast(`替换失败：${e && e.message ? e.message : e}`);
+        toast(`替换失败：${e && e.message ? e.message : e}`, 5000);
       }
     });
     // 卡片被整体移除时把观察器和查看器一起收掉

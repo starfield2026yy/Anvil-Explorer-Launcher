@@ -28,17 +28,31 @@ async function faceThumb(pngPath) {
 
 /** 微软设备码登录：显示验证码 → 轮询 → 成功落库 */
 async function startMsLogin() {
-  if (!state.config.msClientId && !(await W.getConfig('msClientId'))) {
+  const mode = state.config.msIdMode === 'custom' ? 'custom' : 'builtin';
+  if (mode === 'custom' && !state.config.msClientId && !(await W.getConfig('msClientId'))) {
     const go = await modal({
       title: '还差一个 client_id',
-      text: '微软登录必须带一个 Azure 应用 ID（微软的规定，绕不过去）。\n\nAzure 门户 →「应用注册」→「新注册」，账户类型选「个人 Microsoft 账户」；注册完在「身份验证」里加「移动和桌面应用程序」并勾上「启用公共客户端流」，回概述页复制「应用程序(客户端) ID」。\n\n如果你要发成品给别人：填一次，点设置里的「固化到打包配置」，之后打出来的 EXE 谁都不用再填。',
+      text: '你现在选的是「用自己的 ID」，但还没填。\n\n要拿到这个 ID 得先能进 Azure 门户注册一个应用——它要求在某个租户里注册并验证订阅，个人 Microsoft 账号基本走不通（会让你新建租户、绑信用卡）。有公司或学校的账号的话，可以在那边的租户里注册，然后把 ID 填过来。\n\n没有也不影响玩：切回「内置标识」，启动器用自带的公开标识登录。',
       buttons: [
-        { label: '打开申请页', value: 'open', cls: 'sm' },
-        { label: '去设置填', value: 'settings', cls: 'sm selected' },
+        { label: '切回内置标识', value: 'builtin', cls: 'sm selected' },
+        { label: '为什么这么难', value: 'why', cls: 'sm' },
+        { label: '去设置填', value: 'settings', cls: 'sm' },
       ],
     });
     if (go === 'settings') navigate('settings');
-    if (go === 'open') W.openUrl('https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade');
+    if (go === 'why') {
+      await modal({
+        title: '为什么你可能填不了这个 ID',
+        text: '微软规定：每次登录都要带一个「属于某个 Azure 应用」的 client_id。要新建这样一个应用，得先能进 Azure 门户。\n\n现实里卡在这一步的人很多：\n• 个人 Microsoft 账号进 Azure 门户会被要求先建一个租户，建租户又要验证手机和支付方式；\n• 大部分 Azure 功能要先绑一张信用卡开订阅，Applications 注册页才可用；\n• 微软的免费沙盒（M365 开发者租户）前几年就停止公开申请了。\n\n所以：如果你手上有公司/学校的 Microsoft 账号（也就是有企业租户），可以在那边注册一个应用、勾「启用公共客户端流」，把「应用程序(客户端) ID」复制回来填上。没有就别折腾了，直接用内置标识——启动器默认就是这么登录的，能用。',
+        buttons: [{ label: '知道了', value: true, cls: 'sm selected' }],
+      });
+      return;
+    }
+    if (go === 'builtin') {
+      state.config.msIdMode = 'builtin';
+      await W.setConfig('msIdMode', 'builtin');
+      toast('已切回内置标识，再点一次登录就行');
+    }
     return;
   }
 
@@ -85,6 +99,17 @@ async function startMsLogin() {
     try {
       const r = await W.msLoginPoll();
       if (stop) return;
+      // 本次用的标识中途被微软判死：后端已经自动换下一个并重新申请了验证码
+      if (r && r.restarted) {
+        info = { ...info, ...r.restarted };
+        wrap.querySelector('.ms-code').textContent = r.restarted.userCode;
+        if (r.restarted.verificationUri) {
+          wrap.querySelector('.ms-status span').innerHTML = '';
+          wrap.querySelector('.ms-status span').textContent = `上一个标识不可用，已自动换用第 ${r.restarted.index + 1} 个。请重新输入上面这个验证码…`;
+        }
+        setTimeout(poll, (r.restarted.interval || info.interval || 5) * 1000);
+        return;
+      }
       if (r && r.pending) {
         setTimeout(poll, (info.interval || 5) * 1000);
         return;
@@ -187,7 +212,8 @@ export function renderAccounts(data, ctx) {
 
         const choice = await modal({
           title: '皮肤与披风',
-          text: '当前模型：' + (acc.variant === 'slim' ? 'Alex（细手臂）' : 'Steve（粗手臂）'),
+          text: '当前模型：' + (acc.variant === 'slim' ? 'Alex（细手臂）' : 'Steve（粗手臂）')
+            + (acc.type === 'microsoft' ? '\n\n正版账号：换皮肤会直接上传到你的微软账号，启动器和游戏里都会变（离线账号只改本机）。' : ''),
           buttons: [
             { label: '使用皮肤库', value: 'library', cls: 'sm' },
             { label: '上传皮肤', value: 'skin', cls: 'sm' },
@@ -200,6 +226,8 @@ export function renderAccounts(data, ctx) {
         if (choice === 'library') {
           await openSkinLibrary({
             accountId: acc.id,
+            accountName: acc.name,
+            accountType: acc.type,
             mode: state.config.skinlibView === '2d' ? '2d' : '3d',
             variant: acc.variant || 'classic',
             currentPath: acc.skinPath || '',
@@ -209,10 +237,20 @@ export function renderAccounts(data, ctx) {
         }
         if (choice === 'variant') {
           const next = acc.variant === 'slim' ? 'classic' : 'slim';
-          await W.updateAccount(acc.id, { variant: next });
+          try {
+            if (acc.type === 'microsoft' && acc.skinPath) {
+              // 正版账号的手臂模型是和皮肤一起存在 Mojang 的：改模型得把当前皮肤重传一次
+              await W.applySkin(acc.id, acc.skinPath, next);
+            } else {
+              await W.updateAccount(acc.id, { variant: next });
+            }
+          } catch (e) {
+            toast(`切换模型失败：${e && e.message ? e.message : e}`, 5000);
+            return;
+          }
           await refresh('accounts');
           await loadPreview();
-          toast('已切换为 ' + (next === 'slim' ? 'Alex 细手臂' : 'Steve 粗手臂'));
+          toast('已切换为 ' + (next === 'slim' ? 'Alex 细手臂' : 'Steve 粗手臂') + (acc.type === 'microsoft' ? '，已同步到你账号' : ''));
           return;
         }
         const picked = await W.pickImage(choice);
@@ -241,8 +279,7 @@ export function renderAccounts(data, ctx) {
             if (saved && saved.path) skinPath = saved.path;
             toast('高清皮肤已压缩为 64×64（原版客户端只认这个尺寸）', 3200);
           }
-          await W.updateAccount(acc.id, { skinPath });
-          // 皮肤文件本身看不出粗细手臂（都是 64×64），上传完让用户定一下模型
+          // 皮肤文件本身看不出粗细手臂（都是 64×64），先问清模型，再一次性提交
           const shape = await modal({
             title: '这个皮肤的手臂',
             text: 'Steve 是 4 像素粗手臂，Alex 是 3 像素细手臂（slim）。选错手臂会变胖/变瘦。',
@@ -251,7 +288,13 @@ export function renderAccounts(data, ctx) {
               { label: 'Steve 粗手臂', value: 'classic', cls: 'sm' },
             ],
           });
-          if (shape) await W.updateAccount(acc.id, { variant: shape });
+          try {
+            // 微软账号：上传到 Mojang（游戏里也跟着变）；离线账号：只改本机文件
+            const r = await W.applySkin(acc.id, skinPath, shape || acc.variant || 'classic');
+            toast(r && r.uploaded ? '已上传到你账号，进游戏也是这个皮肤' : '已换成这张皮肤，下次启动生效', 4000);
+          } catch (e) {
+            toast(`换皮肤失败：${e && e.message ? e.message : e}`, 6000);
+          }
           // 换过的皮肤都进皮肤库：文件名取原图的名字，同名不重复存。
           // 顺手把刚选的手臂记进库，皮肤库里就不用再靠贴图猜（很多皮肤猜不准）
           try {
@@ -270,10 +313,10 @@ export function renderAccounts(data, ctx) {
             return;
           }
           await W.updateAccount(acc.id, { capePath: picked.path });
+          toast('披风已更新，下次启动生效');
         }
         await refresh('accounts');
         await loadPreview();
-        toast('已更新，下次启动生效');
     };
 
     actions.append(

@@ -12,6 +12,7 @@ const TABS = [
 ];
 
 let appVersion = '';
+let lastTab = '';
 let appBuild = 0;
 
 export function renderSettings(data, ctx) {
@@ -21,7 +22,8 @@ export function renderSettings(data, ctx) {
   appBuild = state.appBuild || (data && data.build) || 0;
   const page = document.createElement('div');
   page.className = 'page settings-page';
-  let tab = 'game';
+  // 记住上次看的标签：切语言会整页重画，别把用户踹回「全局游戏设置」
+  let tab = lastTab || 'game';
 
   const topBar = panel('caps-bar');
   const body = document.createElement('div');
@@ -36,7 +38,7 @@ export function renderSettings(data, ctx) {
         icon: t.icon,
         cls: 'sm',
         selected: tab === t.id,
-        onClick: () => { tab = t.id; buildTabs(); fill(); },
+        onClick: () => { tab = t.id; lastTab = t.id; buildTabs(); fill(); },
       }));
     }
     try { translateDom(topBar); } catch {}
@@ -348,23 +350,54 @@ export function renderSettings(data, ctx) {
     return p;
   }
 
-  // 界面语言：切完立即生效，不用重启
+  // 界面语言：一个胶囊 + 箭头，点开是下拉列表，选完立即生效
+  // 列表挂到 body 上（fixed 定位）：设置页是个滚动容器，列表放在里面会被后面那几张
+  // 带毛玻璃的设置卡「透」上来，看着像残影；挂出来就干净了
   function langRow() {
     const p = panel('set-row');
     const cur = getLang();
     p.innerHTML = `
       <div class="sr-main">
         <div class="sr-title">语言</div>
-        <div class="sr-sub">换完立刻生效，不用重启。繁體中文是逐字轉換（动态拼出来的句子也能转）；English 目前翻的是界面骨架——导航、按钮、标题、设置项，长的说明段落暂时还是中文，翻完再补。</div>
+        <div class="sr-sub">换完立刻生效，不用重启。繁體中文是逐字轉換（动态拼出来的句子也能转）；日本語 / 한국어 / Español / Русский / Français 目前翻的是界面骨架——导航、按钮、标题、设置项，缺的条目先显示英文，长的说明段落还是中文，后续补齐。</div>
         <div class="sr-sub" style="margin-top:8px;color:#111;font-weight:600">当前：${langLabel(cur)}</div>
       </div>`;
-    const group = document.createElement('div');
-    group.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end';
-    for (const l of LANGS) {
-      group.appendChild(capsule({
-        label: l.label,
-        cls: 'sm' + (cur === l.id ? ' selected' : ''),
-        onClick: async () => {
+
+    const dd = document.createElement('div');
+    dd.className = 'lang-dd';
+    dd.dataset.noI18n = '1';
+    const btn = document.createElement('button');
+    btn.className = 'capsule sm lang-btn';
+    btn.type = 'button';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.innerHTML = `<span class="lang-cur">${langLabel(cur)}</span><svg class="icon" viewBox="0 0 24 24"><use href="#i-chevron-down"/></svg>`;
+    dd.appendChild(btn);
+    p.appendChild(dd);
+
+    let pop = null;
+    const closeMenu = () => {
+      if (!pop) return;
+      pop.remove();
+      pop = null;
+      dd.classList.remove('on');
+      btn.setAttribute('aria-expanded', 'false');
+    };
+
+    const openMenu = () => {
+      if (pop) { closeMenu(); return; }
+      pop = document.createElement('div');
+      pop.className = 'lang-menu';
+      pop.setAttribute('role', 'listbox');
+      pop.dataset.noI18n = '1';
+      for (const l of LANGS) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'lang-item' + (l.id === getLang() ? ' on' : '');
+        row.setAttribute('role', 'option');
+        row.innerHTML = `<span>${l.label}</span><svg class="icon" viewBox="0 0 24 24"><use href="#i-check"/></svg>`;
+        if (l.id !== getLang()) row.querySelector('.icon').style.visibility = 'hidden';
+        row.addEventListener('click', async () => {
+          closeMenu();
           if (l.id === getLang()) return;
           state.config.language = l.id;
           await applyLang(l.id);
@@ -372,10 +405,35 @@ export function renderSettings(data, ctx) {
           tab = 'launcher';
           buildTabs();
           fill();
-        },
-      }));
-    }
-    p.appendChild(group);
+        });
+        pop.appendChild(row);
+      }
+      document.body.appendChild(pop);
+
+      // 贴着按钮右下角展开；下面放不下就往上翻
+      const r = btn.getBoundingClientRect();
+      const h = pop.offsetHeight;
+      const below = window.innerHeight - r.bottom;
+      const top = below < h + 16 ? Math.max(12, r.top - h - 8) : r.bottom + 8;
+      pop.style.top = `${top}px`;
+      pop.style.left = `${Math.max(12, r.right - pop.offsetWidth)}px`;
+      dd.classList.add('on');
+      btn.setAttribute('aria-expanded', 'true');
+    };
+
+    btn.addEventListener('click', (e) => { e.stopPropagation(); openMenu(); });
+    const away = (e) => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) closeMenu(); };
+    const onKey = (e) => { if (e.key === 'Escape') closeMenu(); };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', closeMenu);
+    if (ctx && typeof ctx.cleanup === 'function') ctx.cleanup(() => {
+      closeMenu();
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', closeMenu);
+    });
+
     return p;
   }
 
@@ -422,45 +480,119 @@ export function renderSettings(data, ctx) {
     return p;
   }
 
+  // 什么时候该换 ID、什么时候换也没用 —— 和 electron/clientid.js 的 classify() 是同一张表
+  const SWITCH_TABLE = [
+    ['申请设备码', 'invalid_client / AADSTS700016 / 429 / 5xx', '换'],
+    ['申请设备码', 'invalid_scope（这个 ID 没有 XboxLive 权限）', '换'],
+    ['轮询 token', 'expired_token / authorization_declined / bad_verification_code', '不换，用户侧的问题'],
+    ['轮询 token', 'invalid_client', '换，但要重新开始登录'],
+    ['XSTS', '2148916233 / 2148916235 / 2148916238', '绝不换，账号问题'],
+    ['profile', '404', '不换，没买游戏'],
+  ];
+
+  function switchTableModal() {
+    const root = document.getElementById('modal-root');
+    root.classList.add('on');
+    const wrap = el(`<div class="modal" style="width:min(560px,94%)">
+      <h3>什么时候该换 ID，什么时候换也没用</h3>
+      <p>启动器内置三个公开的微软应用标识，登录时按顺序试。下面的表说明每种报错该怎么处理——换 ID 只能救「标识被停用/限流」，救不了账号本身的问题。</p>
+      <div style="overflow-x:auto;margin:10px 0 4px">
+        <table class="ms-table">
+          <thead><tr><th>失败点</th><th>典型错误</th><th>该换 ID 吗</th></tr></thead>
+          <tbody>${SWITCH_TABLE.map(([a, b, c]) => `<tr><td>${a}</td><td><code>${b}</code></td><td>${c}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>
+      <p style="opacity:.75">凡是 XSTS 那几种码（没建 Xbox 档案、未成年、地区不支持）和 profile 404（没买游戏），换多少个 ID 都一样，得从账号那边解决。</p>
+      <div class="modal-actions"></div>
+    </div>`);
+    const mask = el('<div class="modal-mask"></div>');
+    const close = () => { root.classList.remove('on'); root.innerHTML = ''; };
+    mask.addEventListener('click', close);
+    root.innerHTML = '';
+    root.appendChild(mask);
+    root.appendChild(wrap);
+    wrap.querySelector('.modal-actions').appendChild(capsule({ label: '知道了', cls: 'sm selected', onClick: close }));
+  }
+
   function msClientRow() {
     const p = panel('set-row');
     p.style.flexDirection = 'column';
     p.style.alignItems = 'stretch';
-    const src = state.config.msClientIdSource;
-    const srcText = (!(state.config.msClientId || '') || src === 'none')
-      ? '还没填，微软登录暂时不可用（离线登录不受影响）'
-      : { manual: '来源：设置页里填的，存在本机配置里', env: '来源：环境变量 AEL_CLIENT_ID' }[src] || '已配置';
+    const builtin = state.config.msBuiltinIds || [];
+    const mode = state.config.msIdMode === 'custom' ? 'custom' : 'builtin';
+    const idsHtml = builtin.map((v, i) => `<div class="ms-id"><span class="ms-id-n">${i + 1}</span><code>${v.id}</code><span class="ms-id-note">${v.label || ''}</span></div>`).join('');
+
     p.innerHTML = `
       <div class="sr-title">微软 client_id</div>
-      <div class="sr-sub">微软登录必须带一个「属于某个 Azure 应用」的 ID。启动器<b>不内置</b>任何 ID：这个 ID 属于注册它的那个人或组织，把别人的塞进安装包，微软会把它停用，连带原来那个人也用不了，所以每个玩家得自己注册一个。</div>
-      <div class="sr-sub" style="margin-top:6px">注册是免费的、30 秒能做完（个人微软账号就行，只勾一个「启用公共客户端流」），拿到的一串 ID 填在下面、点保存即可；它只存在你自己电脑的配置里，不会上传。社区以前传的那个公共 ID（00000000402b5328）已被微软停用，实测返回 AADSTS700016，填了也登不上。</div>
-      <div class="sr-sub" style="margin-top:6px;opacity:.75" id="msSrc">${srcText}</div>
-      <div id="msClientRow" style="display:flex;gap:8px;margin-top:12px;align-items:center">
-        <input id="msClient" class="m-input" style="flex:1;min-width:0" placeholder="粘贴应用程序(客户端) ID，或整段说明文字都行" value="${(state.config.msClientIdSource === 'manual' ? (state.config.msClientId || '') : '').replace(/"/g, '&quot;')}" />
-      </div>`;
-    const input = p.querySelector('#msClient');
-    const save = capsule({ label: '保存', cls: 'sm selected', onClick: async () => {
-      const v = input.value.trim();
+      <div class="sr-sub">本启动器通过公开的微软应用标识完成登录，与微软、Mojang 无隶属关系，也未获得其背书。</div>
+      <div class="sr-sub" style="margin-top:6px">登录时必须带一个「属于某个 Azure 应用」的 ID。默认用启动器内置的三个公开标识，按顺序尝试：某个被微软停用、限流或没有 XboxLive 权限，就自动换下一个，不用你管。自己注册一个会更稳，但门槛不在启动器这边——见下面那个按钮的说明。</div>
+      <div id="msMode" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"></div>
+      <div id="msBuiltinBox" style="margin-top:12px"></div>
+      <div id="msCustomBox" style="display:none;margin-top:12px"></div>
+      <div id="msActs" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"></div>`;
+
+    const modeWrap = p.querySelector('#msMode');
+    const builtinBox = p.querySelector('#msBuiltinBox');
+    const customBox = p.querySelector('#msCustomBox');
+    const acts = p.querySelector('#msActs');
+
+    builtinBox.innerHTML = `
+      <div class="ms-ids">${idsHtml}</div>
+      <div class="sr-sub" style="margin-top:8px;opacity:.8" id="msSrc"></div>`;
+
+    const inputRow = document.createElement('div');
+    inputRow.style.cssText = 'display:flex;gap:8px;align-items:center';
+    inputRow.innerHTML = `<input id="msClient" class="m-input" style="flex:1;min-width:0" placeholder="粘贴应用程序(客户端) ID，整段说明文字也行" value="${(state.config.msClientIdSource === 'manual' ? (state.config.msClientId || '') : '').replace(/"/g, '&quot;')}" />`;
+    const saveBtn = capsule({ label: '保存', cls: 'sm selected', onClick: async () => {
+      const v = p.querySelector('#msClient').value.trim();
       state.config.msClientId = v;
       await W.setConfig('msClientId', v);
       state.config.msClientIdSource = v ? 'manual' : 'none';
       const srcEl = p.querySelector('#msSrc');
-      if (srcEl) srcEl.textContent = v ? '来源：设置页手填' : '还没配置，微软登录不可用';
-      toast(v ? '已保存，可以登录了' : '已清空，微软登录不可用');
+      if (srcEl) srcEl.textContent = v ? '当前：你自己的 ID（' + v + '）' : '当前：还没填，用自己的 ID 时登录不可用';
+      toast(v ? '已保存，可以登录了' : '已清空');
     } });
-    p.querySelector('#msClientRow').appendChild(save);
-    const btns = document.createElement('div');
-    btns.style.cssText = 'display:flex;gap:10px;margin-top:10px';
-    const open = capsule({ label: '打开 Azure 申请页', cls: 'sm', onClick: () => W.openUrl('https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade') });
-    const help = capsule({ label: '两步就能拿到', cls: 'sm', onClick: () => modal({
-      title: '30 秒拿到 client_id',
-      text: '1. 打开 Azure Portal（个人微软账号就能进）→「应用注册」→「新注册」\n2. 名称随便写，受支持的账户类型选「个人 Microsoft 账户」，直接点注册\n3. 进「身份验证」→「添加平台」→「移动和桌面应用程序」，勾上「启用公共客户端流」\n4. 回「概述」页复制「应用程序(客户端) ID」，粘到设置里点保存\n\n为什么要自己注册：这个 ID 代表「一个应用」，微软只认注册它的那个账号。启动器把它内置进去，等于把某个人的应用发给所有玩家用——微软发现后会停用，注册人和用的人都登不上。所以这里不内置，谁用谁注册，一次性的，之后一直有效。',
+    inputRow.appendChild(saveBtn);
+    customBox.appendChild(inputRow);
+    const customTip = document.createElement('div');
+    customTip.className = 'sr-sub';
+    customTip.style.cssText = 'margin-top:8px';
+    customTip.textContent = '有公司或学校的 Microsoft 账号（企业租户）的话：Azure 门户 →「应用注册」→「新注册」→「身份验证」加「移动和桌面应用程序」并勾「启用公共客户端流」→ 概述页复制「应用程序(客户端) ID」粘到上面。这个 ID 只存在你自己电脑的配置里，不会上传。个人账号基本注册不了，原因见「为什么你可能填不了」。';
+    customBox.appendChild(customTip);
+
+    const syncBoxes = () => {
+      const m = state.config.msIdMode === 'custom' ? 'custom' : 'builtin';
+      builtinBox.style.display = m === 'builtin' ? '' : 'none';
+      customBox.style.display = m === 'custom' ? '' : 'none';
+      const srcEl = p.querySelector('#msSrc');
+      if (srcEl) {
+        srcEl.textContent = m === 'builtin'
+          ? '当前：内置标识（按 1→2→3 顺序试，一个失败自动换下一个）'
+          : (state.config.msClientId ? `当前：你自己的 ID（${state.config.msClientId}）` : '当前：还没填，用自己的 ID 时登录不可用');
+      }
+      for (const b of modeWrap.children) b.classList.toggle('selected', b.dataset.mode === m);
+    };
+
+    const pick = (m) => capsule({ label: m === 'builtin' ? '使用内置标识' : '用自己的 ID', cls: 'sm', onClick: async () => {
+      state.config.msIdMode = m;
+      await W.setConfig('msIdMode', m);
+      syncBoxes();
+      toast(m === 'builtin' ? '登录时会用内置标识' : '登录时会用你自己的 ID');
+    } });
+    const b1 = pick('builtin'); b1.dataset.mode = 'builtin';
+    const b2 = pick('custom'); b2.dataset.mode = 'custom';
+    modeWrap.append(b1, b2);
+
+    const open = capsule({ label: '为什么你可能填不了', icon: 'user', cls: 'sm', onClick: () => modal({
+      title: '为什么你可能填不了这个 ID',
+      text: '微软规定：每次登录都要带一个「属于某个 Azure 应用」的 client_id。要新建这样一个应用，得先能进 Azure 门户。\n\n现实里卡在这一步的人很多：\n• 个人 Microsoft 账号进 Azure 门户会先被要求建一个租户，建租户还要验证手机和支付方式；\n• 大部分 Azure 功能要先绑信用卡开订阅，应用注册页才真的可用；\n• 微软的免费开发者沙盒（M365 租户）前几年就停止公开申请了。\n\n所以：手上有公司/学校的 Microsoft 账号（有企业租户）的话，可以在那边注册一个应用、勾「启用公共客户端流」，把「应用程序(客户端) ID」复制回来填进上面。\n\n没有也不用折腾：切回「内置标识」，启动器默认就是用它登录的，能正常玩。',
       buttons: [{ label: '知道了', value: true, cls: 'sm selected' }],
     }) });
-    btns.append(open, help);
-    p.appendChild(btns);
+    const table = capsule({ label: '什么时候该换 ID', icon: 'box', cls: 'sm', onClick: switchTableModal });
+    acts.append(open, table);
+    syncBoxes();
 
-    /* CurseForge API Key */
+    /* CurseForge API Key */    /* CurseForge API Key */
     const cf = document.createElement('div');
     cf.style.cssText = 'margin-top:22px;max-width:520px';
     cf.innerHTML = `
