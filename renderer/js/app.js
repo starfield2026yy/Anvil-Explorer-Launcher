@@ -69,7 +69,13 @@ function renderSideMenu() {
     row.setAttribute('role', 'menuitem');
     row.tabIndex = 0;
     row.innerHTML = `<svg class="icon" viewBox="0 0 24 24"><use href="#i-${it.icon}"/></svg><span>${it.label}</span>`;
-    const go = () => { try { pop.classList.remove('on'); } catch {} it.run(); };
+    const go = () => {
+      // 收起按钮的行内写法（closePop 在 bindSideMenu 里，这里不依赖它）
+      pop.classList.remove('on');
+      const btn = document.getElementById('side-menu');
+      if (btn) { btn.classList.remove('on'); btn.setAttribute('aria-expanded', 'false'); }
+      it.run();
+    };
     row.addEventListener('click', go);
     row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
     pop.appendChild(row);
@@ -84,19 +90,8 @@ function bindSideMenu() {
   if (!btn || !pop) return;
   sideMenuBound = true;
 
-  renderSideMenu();
-  for (const it of SIDE_ITEMS) {
-    const row = document.createElement('div');
-    row.className = 'sp-item';
-    row.setAttribute('role', 'menuitem');
-    row.tabIndex = 0;
-    row.innerHTML = `<svg class="icon" viewBox="0 0 24 24"><use href="#i-${it.icon}"/></svg><span>${it.label}</span>`;
-    const go = () => { closePop(); it.run(); };
-    row.addEventListener('click', go);
-    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
-    pop.appendChild(row);
-  }
-
+  // 只画一次：以前这里先 renderSideMenu() 又把同一组菜单手动 append 一遍，
+  // 结果三条杠里每一项都出现两次（用户 / 皮肤库 / 官网 / 仓库 各两遍）
   const closePop = () => {
     pop.classList.remove('on');
     btn.classList.remove('on');
@@ -107,6 +102,7 @@ function bindSideMenu() {
     btn.classList.add('on');
     btn.setAttribute('aria-expanded', 'true');
   };
+  renderSideMenu();
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (pop.classList.contains('on')) closePop(); else openPop();

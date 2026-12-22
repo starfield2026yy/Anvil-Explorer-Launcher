@@ -4,7 +4,12 @@
 
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
-当前：**v1.9.3 · 构建 82**。
+当前：**v1.9.4 · 构建 83**。
+
+## v83 · 三条杠菜单不再重复一遍
+- 侧边栏左下角三条杠里，用户 / 皮肤库 / 官网 / 仓库 每一项都出现了两次。原因是 `bindSideMenu()` 里先调了 `renderSideMenu()`（已经画了一遍），紧接着又把同一组菜单手动 `appendChild` 了一遍，于是每项翻倍。
+- 现在只走 `renderSideMenu()` 一条路：先清空 `#side-pop` 再画，菜单项自带「点完收起浮层」的行为，不再依赖 `closePop` 的作用域。顺带保证切语言重画时也只会有一份。
+- 验证：headless 打开三条杠，`#side-pop .sp-item` 数量 = 4，标签依次为 用户 / 皮肤库 / 官网 / 仓库。
 
 ## v82 · 修「验证码已被用过」（AADSTS70000）+ 界面不再吐 IPC 原始报错
 - 现象：微软登录窗口里弹 `Error invoking remote method 'accounts:msPoll': Error: AADSTS70000: The provided value for the input parameter 'device_code' has already been used`。这是启动器的问题，不是账号问题。
