@@ -1060,16 +1060,24 @@ function registerIpc() {
     return applyDeviceCode(chain, 0, []);
   });
 
+  // 同一时刻只允许一个轮询在路上。以前连点两次「登录」会出现两条定时器，
+  // 第一条把验证码换掉了，第二条再拿同一个 device_code 去问，微软就回
+  // AADSTS70000「device_code has already been used」——玩家看到的就是一串报错。
+  let msPolling = false;
+
   ipcMain.handle('accounts:msPoll', async () => {
-    if (!pendingMs) throw new Error('登录会话已失效，请重新开始');
+    if (!pendingMs) throw new Error('这次登录已经结束了，重新点一次登录');
+    if (msPolling) return { pending: true };
     if (Date.now() - pendingMs.startedAt > 16 * 60 * 1000) {
       pendingMs = null;
       throw new Error('设备码已过期，请重新开始登录');
     }
     let tokens;
+    msPolling = true;
     try {
       tokens = await auth.pollDeviceLogin(pendingMs.clientId, pendingMs.deviceCode);
     } catch (e) {
+      msPolling = false;
       if (e.code === 'authorization_pending') return { pending: true };
       if (e.code === 'slow_down') return { pending: true, slow: true };
       const c = clientid.classify(e, 'poll');
@@ -1087,7 +1095,18 @@ function registerIpc() {
       pendingMs = null;
       throw new Error(c.text);
     }
-    const acc = await auth.finishLogin({ clientId: pendingMs.clientId, tokens });
+    // 验证码这时已经用掉了：先把会话摘下来，后面换票哪怕失败，
+    // 也不会有人再拿同一个 device_code 去轮询（那只会拿到 AADSTS70000）
+    const session = pendingMs;
+    pendingMs = null;
+    msPolling = false;
+    let acc;
+    try {
+      acc = await auth.finishLogin({ clientId: session.clientId, tokens });
+    } catch (e) {
+      const c = clientid.classify(e, 'xsts');
+      throw new Error(`${c.text}（这次验证码已经用掉了，处理好之后再点一次登录，拿新的验证码）`);
+    }
     if (acc.skinUrl) {
       try {
         const dest = path.join(userRoot(), 'media', 'skins', `ms-${acc.uuid}.png`);
@@ -1095,7 +1114,6 @@ function registerIpc() {
         acc.skinPath = dest;
       } catch {}
     }
-    pendingMs = null;
 
     const list = accounts();
     if (list.some((a) => a.uuid && a.uuid === acc.uuid)) {

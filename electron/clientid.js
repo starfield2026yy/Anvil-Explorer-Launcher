@@ -72,6 +72,11 @@ function classify(err, stage = 'start') {
   if (stage === 'profile' && (status === 404 || /\b404\b/.test(blob))) {
     return { switchable: false, code: '404', text: '这个微软账号没有购买 Minecraft: Java Edition，换多少个 ID 都进不来。换一个有游戏的账号，或者先用离线账号玩。' };
   }
+  // 验证码被重复兑换：典型原因是连点了两次登录、或者同时开了两个登录窗口。
+  // 换 ID 没用（是新验证码能解决的事），所以归到「不换」。
+  if (/AADSTS70000|has already been used|already redeemed/i.test(blob)) {
+    return { switchable: false, code: 'AADSTS70000', text: '这个验证码已经被用掉了（常见于连点了两次登录，或者同时开着两个登录窗口）。重新点一次登录，拿一个新的验证码；这次只点一次，等它自己跳完。' };
+  }
   if (/authorization_declined/.test(blob)) {
     return { switchable: false, code: 'authorization_declined', text: '你在浏览器里点了「拒绝」。重新登录一次，在页面上点「继续」就好。' };
   }

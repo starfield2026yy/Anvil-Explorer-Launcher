@@ -4,7 +4,16 @@
 
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
-当前：**v1.9.2 · 构建 81**。
+当前：**v1.9.3 · 构建 82**。
+
+## v82 · 修「验证码已被用过」（AADSTS70000）+ 界面不再吐 IPC 原始报错
+- 现象：微软登录窗口里弹 `Error invoking remote method 'accounts:msPoll': Error: AADSTS70000: The provided value for the input parameter 'device_code' has already been used`。这是启动器的问题，不是账号问题。
+- 三个原因一起修：
+  1. **能连点两次「登录」**：点了两次就有两套设备码、两条轮询定时器，第一条把验证码兑换掉，第二条再拿同一个 `device_code` 去问，微软必然回 AADSTS70000。现在主进程有 `msPolling` 互斥（同一时刻只允许一个轮询在路上），界面上也有 `msLoginBusy` 守卫（有登录窗口开着时再点会提示先完成或取消）。
+  2. **令牌换到之后没及时摘会话**：以前要等 XSTS / Minecraft / profile 全套换完才 `pendingMs = null`，中间那几秒里任何一次重复轮询都会把验证码再兑换一次。现在拿到 token 的瞬间就摘掉会话，后面换票失败也不会再拿旧验证码去问。
+  3. **错误文案没分类**：AADSTS70000 现在有专门的一句——「这个验证码已经被用掉了（常见于连点了两次登录，或同时开着两个登录窗口），重新点一次登录拿新验证码」。其它错误也会补一句「这次验证码已经用掉了，处理好之后再点一次登录」，避免玩家反复点同一个窗口等到超时。
+- 顺手把 Electron 自带的 `Error invoking remote method 'xxx': Error:` 前缀在 `preload` 里统一剥掉了：所有 IPC 报错到界面都是纯中文人话，不再出现英文函数名和堆栈感。
+- `simulate` 校验：`clientid.classify()` 对 `AADSTS70000 / has already been used` 归为「不换 ID，重开登录」；`/renderer` 与 `/electron` 全量 `node --check` 通过。
 
 ## v81 · 账号隔离复查（离线/正版不串参数）+ 修好启动函数的语法错误
 - **修了一个致命回归**：`launch.js` 的 `launch()` 在上一次改动里丢了 `async`，里面还在 `await ensureJava(...)`——这是语法错误，主进程加载这个模块就会直接抛，等于整个启动器起不来。现在补回 `async`，并且对 `electron/` 与 `renderer/` 下所有 js 跑了一遍语法检查（`node --check`）全绿。

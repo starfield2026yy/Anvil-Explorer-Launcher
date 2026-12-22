@@ -27,7 +27,15 @@ async function faceThumb(pngPath) {
 
 
 /** 微软设备码登录：显示验证码 → 轮询 → 成功落库 */
+// 同一时间只允许一个「使用微软账号登录」窗口：连点两次会生成两套设备码/两条轮询，
+// 先兑换成功的那条正常，后一条再问就是 AADSTS70000「device_code 已经被用过」。
+let msLoginBusy = false;
+
 async function startMsLogin() {
+  if (msLoginBusy) {
+    toast('已经有一个微软登录窗口在等授权了，先完成它，或者点那个窗口里的「取消」');
+    return;
+  }
   const mode = state.config.msIdMode === 'custom' ? 'custom' : 'builtin';
   if (mode === 'custom' && !state.config.msClientId && !(await W.getConfig('msClientId'))) {
     const go = await modal({
@@ -57,10 +65,12 @@ async function startMsLogin() {
   }
 
   let info;
+  msLoginBusy = true;
   try {
     info = await W.msLoginStart();
   } catch (e) {
-    toast(e.message);
+    msLoginBusy = false;
+    toast(e.message, 5000);
     return;
   }
 
@@ -82,7 +92,7 @@ async function startMsLogin() {
   root.classList.add('on');
 
   let stop = false;
-  const close = () => { stop = true; root.classList.remove('on'); root.innerHTML = ''; };
+  const close = () => { stop = true; msLoginBusy = false; root.classList.remove('on'); root.innerHTML = ''; };
 
   const copyBtn = capsule({ label: '复制验证码', cls: 'sm', onClick: async () => {
     try { await navigator.clipboard.writeText(info.userCode); toast('验证码已复制'); } catch { toast('复制失败，手动选中吧'); }
