@@ -64,14 +64,19 @@ async function pickGameVersion() {
  * 完整的导入流程：选文件 → 识别 → （必要时补选版本/加载器）→ 确认 → 装。
  * 返回导入出的实例；用户中途取消返回 null。
  */
-export async function importPackFlow() {
+export async function importPackFlow(presetPath = null) {
   if (busy) {
     toast('正在导入，等它装完或者先点取消', 3000);
     return null;
   }
+  // presetPath：从资源管理器拖进来的文件，跳过「挑文件」那一步
   let picked;
-  try { picked = await W.pickModpack(); } catch (e) { return toast(e.message); }
-  if (!picked) return null;
+  if (presetPath) {
+    picked = { path: presetPath, name: String(presetPath).split(/[\\/]/).pop() };
+  } else {
+    try { picked = await W.pickModpack(); } catch (e) { return toast(e.message); }
+    if (!picked) return null;
+  }
 
   let info;
   try { info = await W.analyzeModpack(picked.path); } catch (e) { return toast(e.message); }

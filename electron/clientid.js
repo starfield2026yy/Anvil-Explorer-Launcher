@@ -7,12 +7,17 @@
 //
 // 注意：内置标识是一组实际可用的公开应用标识，但不保证永远可用——微软随时可能
 // 停用其中任意一个，所以这里是「列表 + 依次重试」，而不是硬绑一个。
+// 默认顺序：先用「公共标识 3」（实测最稳），失败再试 1、2。
+// 顺序不是死的——真的登录成功过的那个会被记到本地，6 小时内优先它（见 resolve）。
 const BUILTIN_IDS = [
+  { id: '00000000-0000-0000-0000-0000402b5328', label: '公共标识 3（早期社区通用·默认首选）' },
   { id: '6a3728d6-27a3-4180-99bb-479895b8f88e', label: '公共标识 1' },
   { id: 'd903cc0e-c3b4-4a3c-b347-06c2e6269be0', label: '公共标识 2' },
-  // 旧版微软启动器 / 早期社区工具用的应用 ID，补全成 GUID 写法
-  { id: '00000000-0000-0000-0000-0000402b5328', label: '公共标识 3（早期社区通用）' },
 ];
+
+// 「上次可用」的缓存有效期：6 小时。过了就回到默认顺序重新探一遍，
+// 免得某个 ID 后来被微软停用了还一直被优先。
+const GOOD_TTL = 6 * 60 * 60 * 1000;
 
 function normalize(raw) {
   const s = String(raw || '').trim();
@@ -28,7 +33,20 @@ function builtinList() {
   return BUILTIN_IDS.map((v) => ({ ...v }));
 }
 
-/** 返回 { mode, source, id, chain }：chain 是本次登录要依次尝试的 ID 列表 */
+/** 本地记下的「上次登录成功用的 ID」还新不新鲜；读不懂就当没有 */
+function goodId(getConfig) {
+  const get = (k) => (getConfig ? getConfig(k) : undefined);
+  const raw = get('msIdGood');
+  if (!raw || typeof raw !== 'object') return null;
+  const id = normalize(raw.id);
+  const at = Number(raw.at) || 0;
+  if (!id) return null;
+  if (!BUILTIN_IDS.some((v) => v.id === id)) return null; // 已经不是内置的了就别用
+  if (Date.now() - at > GOOD_TTL) return null;
+  return { id, at, leftMs: GOOD_TTL - (Date.now() - at) };
+}
+
+/** 返回 { mode, source, id, chain, good }：chain 是本次登录要依次尝试的 ID 列表 */
 function resolve(getConfig) {
   const get = (k) => (getConfig ? getConfig(k) : undefined);
   const mode = get('msIdMode') === 'custom' ? 'custom' : 'builtin';
@@ -40,8 +58,11 @@ function resolve(getConfig) {
     if (env) return { mode, source: 'env', id: env, chain: [env] };
     return { mode, source: 'none', id: '', chain: [] };
   }
-  const chain = builtinList().map((v) => v.id);
-  return { mode, source: 'builtin', id: chain[0], chain };
+  // 默认顺序（3 → 1 → 2）；6 小时内成功过的那个提到最前面
+  const base = builtinList().map((v) => v.id);
+  const good = goodId(get);
+  const chain = good ? [good.id, ...base.filter((x) => x !== good.id)] : base;
+  return { mode, source: 'builtin', id: chain[0], chain, good };
 }
 
 /* ---------------- 失败归类：该换 ID，还是换也没用 ----------------
@@ -113,4 +134,4 @@ function allFailedText(tried, mode) {
   return `内置的几个应用标识都被微软拒绝了（${codes}）。这不是你的账号问题——说明这些公开标识被停用或限流了，再换也没用。两个办法：① 过几小时再试；② 到「设置 → 账号与登录」把来源切成「用自己的 ID」，免费注册一个（30 秒，那一页有教程）。离线登录不受影响。`;
 }
 
-module.exports = { resolve, normalize, builtinList, classify, allFailedText, BUILTIN_IDS };
+module.exports = { resolve, normalize, builtinList, classify, allFailedText, goodId, GOOD_TTL, BUILTIN_IDS };

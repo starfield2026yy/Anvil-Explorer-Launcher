@@ -100,8 +100,59 @@ async function depInfo(cfg, ids) {
   return (data.data || []).map((m) => ({ projectId: String(m.id), title: m.name, icon: pickIcon(m), slug: m.slug }));
 }
 
+/**
+ * 递归展开必需前置（含前置的前置）。CF 的 file.dependencies 只给 modId，
+ * 得自己按当前游戏版本 / 加载器挑一个文件，再读那个文件的 dependencies 往下走。
+ * 结果里带 fileName / url，可以直接拿来下载；depth 用来在界面上标「二级前置」。
+ */
+async function depTree(cfg, { version, gameVersion = '', loader = '', maxDepth = 4 } = {}) {
+  const out = [];
+  const seen = new Set();
+  const infoCache = new Map();
+
+  async function infoOf(id) {
+    if (infoCache.has(id)) return infoCache.get(id);
+    let row = { projectId: id, title: id, icon: '', slug: '' };
+    try {
+      const r = await depInfo(cfg, [id]);
+      if (r[0]) row = { ...r[0], projectId: id };
+    } catch {}
+    infoCache.set(id, row);
+    return row;
+  }
+
+  async function walk(file, depth) {
+    if (!file || depth > maxDepth) return;
+    const deps = (file.dependencies || []).filter((d) => d.projectId);
+    for (const d of deps) {
+      if (seen.has(d.projectId)) continue;
+      seen.add(d.projectId);
+      const meta = await infoOf(d.projectId);
+      let f = null;
+      try {
+        const list = await files(cfg, { modId: d.projectId, gameVersion, loader });
+        f = list[0] || null;
+      } catch {}
+      out.push({
+        projectId: d.projectId,
+        title: meta.title,
+        icon: meta.icon,
+        slug: meta.slug || '',
+        depth,
+        // 没找到适配当前实例的文件时 fileName 为空，界面会标「找不到适配版本」
+        fileName: f ? f.fileName : '',
+        file: f,
+      });
+      if (f) await walk(f, depth + 1);
+    }
+  }
+
+  await walk(version, 1);
+  return out;
+}
+
 async function download(file, dest, onProgress) {
   return net.download(file.url, dest, { size: file.size || null, onProgress });
 }
 
-module.exports = { search, files, depInfo, download, CLASS_ID };
+module.exports = { search, files, depInfo, depTree, download, CLASS_ID };

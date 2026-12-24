@@ -1328,3 +1328,30 @@ html[data-ui="glass"] [data-glass-host] .icon { opacity: .95; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px; color: #b4443c; word-break: break-word;
 }
+
+/* 内置标识里「上次登录成功过、正在优先使用」的那一行 */
+.ms-id-good { background: rgba(58, 160, 96, 0.10); }
+.ms-id-good .ms-id-n { color: #2f7a4c; }
+.ms-id-good .ms-id-note { color: #2f7a4c; }
+
+/* 拖文件进窗口时的落点提示 */
+#drop-hint {
+  position: fixed; inset: 0; z-index: 200;
+  display: none; align-items: center; justify-content: center;
+  background: rgba(16, 18, 22, 0.52);
+  pointer-events: none;
+}
+#drop-hint.on { display: flex; }
+#drop-hint .dh-box {
+  width: min(420px, 76vw);
+  padding: 26px 28px;
+  border-radius: 20px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+#drop-hint .dh-title { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
+#drop-hint .dh-sub { margin-top: 8px; font-size: 12.5px; line-height: 1.6; opacity: 0.9; }

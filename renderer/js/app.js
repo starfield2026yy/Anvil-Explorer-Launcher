@@ -8,6 +8,7 @@ import { renderLink } from './views/link.js';
 import { renderSettings } from './views/settings.js';
 import { renderInstance } from './views/instance.js';
 import { openSkinLibrary } from './views/skinlib.js';
+import { importPackFlow } from './importpack.js';
 import { initLang, translateDom, getLang } from './i18n.js';
 
 export const state = {
@@ -353,6 +354,8 @@ async function boot() {
     document.getElementById('btnMin').addEventListener('click', () => W.minimize());
     document.getElementById('btnClose').addEventListener('click', () => W.close());
 
+    initDropZone();
+
     const initial = new URLSearchParams(location.search).get('page');
     navigate(initial && VIEWS[initial] ? initial : 'start');
   } catch (e) {
@@ -361,6 +364,53 @@ async function boot() {
   }
 
   hideSplash();
+}
+
+/* ---------------- 从资源管理器拖文件进来 ---------------- */
+// 文件路径不能直接在渲染进程拿（preload 用 webUtils.getPathForFile 取，经主进程转发），
+// 这一层只管两件事：拖进来时给个明确的落点提示，松手后把路径交给导入流程。
+function initDropZone() {
+  const hint = document.createElement('div');
+  hint.id = 'drop-hint';
+  hint.innerHTML = '<div class="dh-box"><div class="dh-title">松手就导入整合包</div>'
+    + '<div class="dh-sub">支持 .zip / .mrpack：CurseForge、Modrinth、MultiMC、普通 mods 压缩包都能认</div></div>';
+  document.body.appendChild(hint);
+
+  let depth = 0;
+  const show = () => hint.classList.add('on');
+  const hide = () => { depth = 0; hint.classList.remove('on'); };
+  window.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    depth++; show();
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    show();
+  });
+  window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) hide(); });
+  window.addEventListener('drop', () => hide());
+
+  if (W.onDropFailed) {
+    W.onDropFailed(() => {
+      hide();
+      toast('拖进来了，但读不到文件路径（Electron 版本太旧时会出现）。更新到 1.10 以后的包，或者用「导入整合包」按钮选文件', 6000);
+    });
+  }
+  if (W.onFilesDropped) {
+    W.onFilesDropped(async (paths) => {
+      hide();
+      const list = (paths || []).filter(Boolean);
+      if (!list.length) return;
+      const packs = list.filter((p) => /\.(zip|mrpack)$/i.test(p));
+      if (!packs.length) {
+        toast('只认整合包压缩包（.zip / .mrpack）。往实例里塞单个模组请用实例页的「导入文件」');
+        return;
+      }
+      if (packs.length > 1) toast(`一次拖进来了 ${packs.length} 个包，先装第一个`);
+      await importPackFlow(packs[0]);
+    });
+  }
 }
 
 window.addEventListener('DOMContentLoaded', boot);

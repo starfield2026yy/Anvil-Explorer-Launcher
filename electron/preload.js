@@ -1,5 +1,5 @@
 // 预加载：把主进程能力收敛成一个受控 API
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Electron 会在 IPC 抛错前面加一句 "Error invoking remote method 'xxx': Error: ..."，
 // 界面上直接显示会像程序员话。这里统一剥掉，只留我们自己写的人话。
@@ -110,6 +110,7 @@ const api = {
   contentDependencies: (payload) => invokeClean('content:dependencies', payload),
   contentDependencyTree: (payload) => invokeClean('content:dependencyTree', payload),
   contentCfDeps: (payload) => invokeClean('content:cfDeps', payload),
+  installContentCFDeps: (payload) => invokeClean('content:installCFDeps', payload),
   installContentCF: (payload) => invokeClean('content:installCF', payload),
   installContentCFDep: (payload) => invokeClean('content:installCFDep', payload),
   installDependencyTree: (payload) => invokeClean('content:installTree', payload),
@@ -128,6 +129,47 @@ const api = {
   onLaunchProgress: (cb) => ipcRenderer.on('launch:progress', (e, d) => cb(d)),
   onLaunchState: (cb) => ipcRenderer.on('launch:state', (e, d) => cb(d)),
   onLaunchAuthWarn: (cb) => ipcRenderer.on('launch:authwarn', (e, d) => cb(d)),
+  onFilesDropped: (cb) => ipcRenderer.on('ui:dropped', (e, paths) => cb(paths)),
+  onDropFailed: (cb) => ipcRenderer.on('ui:dropFailed', (e, ok) => cb(ok)),
 };
+
+// ---- 拖放：从资源管理器把包拖进窗口 ----
+// 渲染进程拿不到真实路径（Electron 32 起 file.path 没了），所以在 preload 里用
+// webUtils.getPathForFile 取路径，再经主进程转发回去。放行 preventDefault 是必须的，
+// 否则 Electron 会拿这个文件当导航目标，整页跳成一张图或者一个空白页。
+const PACK_EXT = /\.(zip|mrpack)$/i;
+function pathsOf(dt) {
+  if (!dt) return [];
+  const out = [];
+  for (const f of Array.from(dt.files || [])) {
+    try {
+      // Electron 29 以下没有 webUtils，拿不到真实路径；返回空让界面给出明确提示，
+      // 而不是"拖了没反应"这种查不出来的静默失败
+      const p = webUtils && webUtils.getPathForFile ? webUtils.getPathForFile(f) : '';
+      if (p) out.push(p);
+    } catch {}
+  }
+  return out;
+}
+function hasFiles(dt) {
+  if (!dt) return false;
+  if (dt.files && dt.files.length) return true;
+  const t = dt.types ? Array.from(dt.types) : [];
+  return t.includes('Files');
+}
+window.addEventListener('dragover', (e) => {
+  if (!hasFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  if (e.dataTransfer) { try { e.dataTransfer.dropEffect = 'copy'; } catch {} }
+}, true);
+window.addEventListener('drop', (e) => {
+  const paths = pathsOf(e.dataTransfer);
+  if (!paths.length) return;
+  // 只 preventDefault：stopPropagation 会连带把界面的 drop 监听也堵掉，提示层就收不回去了
+  e.preventDefault();
+  const packs = paths.filter((p) => PACK_EXT.test(p));
+  ipcRenderer.send('ui:dropped', packs.length ? packs : paths);
+  if (!paths.length) ipcRenderer.send('ui:dropFailed', false);
+}, true);
 
 contextBridge.exposeInMainWorld('ael', api);

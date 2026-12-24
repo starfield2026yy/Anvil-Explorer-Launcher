@@ -145,7 +145,8 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
   const wrap = el(`<div class="modal skin-modal">
     <h3>皮肤库</h3>
     <p class="skin-sub skin-target"></p>
-    <p class="skin-sub">换过的皮肤都在这儿。${mode === '2d' ? '看的是渲染出来的正面像。' : '按住可以拖着转，松手就停在当前角度。'}点一个就能换到当前账号上；同名文件只会存一份。带「内置」标的是启动器自带的那几张，不是你换过的。</p>
+    <p class="skin-sub">换过的皮肤都在这儿。${mode === '2d' ? '看的是渲染出来的正面像。' : '按住可以拖着转，松手就停在当前角度。'}点一个就能换到上面写的那个账号上；同名文件只会存一份。带「内置」标的是启动器自带的那几张，不是你换过的。</p>
+    <p class="skin-sub skin-scope">这个库是这台电脑上的，所有账号共用一份：换个账号进来，看到的还是这一堆图，挑哪张就换到哪个账号。</p>
     <div class="skin-tools"></div>
     <div class="skin-grid"></div>
     <div class="modal-actions"></div>
@@ -296,6 +297,10 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
         // 微软账号必须走正版上传（游戏只认账号上的皮肤），离线账号只改本机文件
         const v = (slim === null ? guessSlim() : slim) ? 'slim' : 'classic';
         const r = await W.applySkin(accountId, item.path, v);
+        // 兜一层身份核对：万一主进程回的是别的账号，宁可报错也不要把这张图记到错的人身上
+        if (r && r.account && r.account.id && r.account.id !== accountId) {
+          throw new Error('换到了别的账号上，已经中止。关掉皮肤库重新打开再试一次');
+        }
         toast(r && r.uploaded
           ? `已上传到你账号：「${item.name}」，进游戏也是这个皮肤`
           : `已换成「${item.name}」，下次启动生效`);

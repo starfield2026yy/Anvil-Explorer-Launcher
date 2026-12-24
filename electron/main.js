@@ -615,7 +615,16 @@ function registerIpc() {
         const c = { ...store.get() };
         delete c.accounts;
         const r = msClientRes();
-        return { ...c, msClientId: r.id, msClientIdSource: r.source, msIdMode: r.mode, msBuiltinIds: clientid.builtinList() };
+        return {
+          ...c,
+          msClientId: r.id,
+          msClientIdSource: r.source,
+          msIdMode: r.mode,
+          msBuiltinIds: clientid.builtinList(),
+          msChain: r.chain || [],
+          msGood: r.good || null,
+          msGoodTtl: clientid.GOOD_TTL,
+        };
       })(),
       wallpapers,
       accounts: accounts(),
@@ -626,6 +635,9 @@ function registerIpc() {
       msClientIdSource: msClientRes().source,
       msIdMode: msClientRes().mode,
       msBuiltinIds: clientid.builtinList(),
+      msChain: msClientRes().chain || [],
+      msGood: msClientRes().good || null,
+      msGoodTtl: clientid.GOOD_TTL,
       terracotta: { ready: false, attribution: terracotta.ATTR },
       versions: { release: [], snapshot: [], old: [] },
     };
@@ -861,12 +873,54 @@ function registerIpc() {
     return modrinth.versions(payload.projectId, payload);
   });
 
-  // CurseForge 版本的前置（只有 id，补名字）
-  ipcMain.handle('content:cfDeps', async (e, { version }) => {
+  // CurseForge 版本的前置：递归到底（前置的前置也要装）。
+  // 算出来的树顺手缓存一份，安装时按 id 取用，免得再打一轮 API。
+  const cfTreeCache = new Map();
+  ipcMain.handle('content:cfDeps', async (e, { version, kind, instanceId }) => {
+    if (!version) return [];
     const cfg = store.get();
-    const ids = (version.dependencies || []).map((d) => d.projectId);
-    const info = await curseforge.depInfo(cfg, ids);
-    return info.map((d) => ({ ...d, depth: 1, versionId: null }));
+    const inst = readInstances().find((i) => i.id === (instanceId || store.get('selectedInstance'))) || {};
+    const tree = await curseforge.depTree(cfg, {
+      version,
+      gameVersion: inst.version || '',
+      loader: inst.loader || '',
+    });
+    cfTreeCache.set(String(version.id || version.fileName), tree);
+    if (cfTreeCache.size > 20) cfTreeCache.delete(cfTreeCache.keys().next().value);
+    return tree.map((d) => ({ ...d, file: undefined }));
+  });
+
+  // 一次把整棵树装完：已存在的同名文件跳过，单个失败不影响其它
+  ipcMain.handle('content:installCFDeps', async (e, { version, kind, instanceId, projectIds }) => {
+    const key = String((version && (version.id || version.fileName)) || '');
+    let tree = cfTreeCache.get(key);
+    if (!tree) {
+      const cfg = store.get();
+      const inst = readInstances().find((i) => i.id === (instanceId || store.get('selectedInstance'))) || {};
+      tree = await curseforge.depTree(cfg, { version, gameVersion: inst.version || '', loader: inst.loader || '' });
+    }
+    const want = new Set(Array.isArray(projectIds) && projectIds.length ? projectIds.map(String) : []);
+    const folder = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpacks' }[kind] || 'mods';
+    const dir = path.join(contentDir(instanceId), folder);
+    fs.mkdirSync(dir, { recursive: true });
+    let installed = 0, skipped = 0;
+    const failed = [];
+    for (const d of tree) {
+      if (want.size && !want.has(String(d.projectId))) continue;
+      if (!d.file) { failed.push(d.title); continue; }
+      const dest = path.join(dir, d.file.fileName);
+      if (fs.existsSync(dest)) { skipped++; continue; }
+      try {
+        await curseforge.download(d.file, dest, (p) => {
+          try { win.webContents.send('task:progress', { id: 'content', p, text: `前置 ${d.title}` }); } catch {}
+        });
+        installed++;
+        try { win.webContents.send('task:log', { id: 'deps', text: `前置 ${d.title}${d.depth > 1 ? `（${d.depth} 级）` : ''} 已装` }); } catch {}
+      } catch (err) {
+        failed.push(d.title + '：' + err.message);
+      }
+    }
+    return { installed, skipped, failed, total: tree.length };
   });
 
   ipcMain.handle('content:installCF', async (e, { version, kind, instanceId }) => {
@@ -1029,12 +1083,22 @@ function registerIpc() {
 
   let pendingMs = null;
 
+  // 记住「这个 ID 真的能用」，下次 6 小时内优先它（clientid.resolve 会读 msIdGood）
+  function markMsGood(id) {
+    if (!id) return;
+    if (msClientRes().mode !== 'builtin') return;
+    if (!clientid.builtinList().some((v) => v.id === id)) return;
+    try { store.set('msIdGood', { id, at: Date.now() }); } catch {}
+  }
+
   // 依次用 chain 里的 ID 申请设备码：某个被停用/限流就换下一个，全部失败才报错（人话）
   async function applyDeviceCode(chain, fromIndex, tried) {
     for (let i = fromIndex; i < chain.length; i += 1) {
       const clientId = chain[i];
       try {
         const d = await auth.startDeviceLogin(clientId);
+        // 设备码被受理，说明这个 ID 现在是活的：记下来，下次直接优先用它
+        markMsGood(clientId);
         pendingMs = { clientId, chain, index: i, deviceCode: d.deviceCode, startedAt: Date.now(), tried };
         return {
           userCode: d.userCode, verificationUri: d.verificationUri, expiresIn: d.expiresIn,
@@ -1150,6 +1214,7 @@ function registerIpc() {
         try { ok = await auth.ensureFresh({ ...acc, clientId: id }); break; } catch {}
       }
       if (!ok) throw new Error(clientid.allFailedText([{ code: c.code }], 'builtin'));
+      markMsGood(ok.clientId);
       fresh = ok;
     }
     if (fresh.skinUrl) {
@@ -1219,6 +1284,14 @@ function registerIpc() {
   });
 
   /* ---------------- 整合包 ---------------- */
+
+  // preload 把拖进来的文件路径发上来，这里转发给界面去走导入流程
+  ipcMain.on('ui:dropped', (e, paths) => {
+    try { e.sender.send('ui:dropped', Array.isArray(paths) ? paths : []); } catch {}
+  });
+  ipcMain.on('ui:dropFailed', (e, ok) => {
+    try { e.sender.send('ui:dropFailed', ok); } catch {}
+  });
 
   ipcMain.handle('modpack:pick', async () => {
     const r = await dialog.showOpenDialog(win, {

@@ -518,14 +518,23 @@ export function renderSettings(data, ctx) {
     const p = panel('set-row');
     p.style.flexDirection = 'column';
     p.style.alignItems = 'stretch';
-    const builtin = state.config.msBuiltinIds || [];
+    const allBuiltin = state.config.msBuiltinIds || [];
     const mode = state.config.msIdMode === 'custom' ? 'custom' : 'builtin';
-    const idsHtml = builtin.map((v, i) => `<div class="ms-id"><span class="ms-id-n">${i + 1}</span><code>${v.id}</code><span class="ms-id-note">${v.label || ''}</span></div>`).join('');
+    // 显示的顺序 = 真正会尝试的顺序：6 小时内成功过的那个会被提到第一位
+    const chain = (state.config.msChain && state.config.msChain.length) ? state.config.msChain : allBuiltin.map((v) => v.id);
+    const builtin = chain.map((id) => allBuiltin.find((v) => v.id === id) || { id, label: '' });
+    const good = state.config.msGood || null;
+    const goodHours = good ? Math.max(1, Math.round((state.config.msGoodTtl - (Date.now() - good.at)) / 3600000)) : 0;
+    const idsHtml = builtin.map((v, i) => {
+      const isGood = good && good.id === v.id;
+      const tag = isGood ? `上次可用 · 优先（还剩约 ${goodHours} 小时）` : (v.label || '');
+      return `<div class="ms-id${isGood ? ' ms-id-good' : ''}"><span class="ms-id-n">${i + 1}</span><code>${v.id}</code><span class="ms-id-note">${tag}</span></div>`;
+    }).join('');
 
     p.innerHTML = `
       <div class="sr-title">微软 client_id</div>
       <div class="sr-sub">本启动器通过公开的微软应用标识完成登录，与微软、Mojang 无隶属关系，也未获得其背书。</div>
-      <div class="sr-sub" style="margin-top:6px">登录时必须带一个「属于某个 Azure 应用」的 ID。默认用启动器内置的三个公开标识，按顺序尝试：某个被微软停用、限流或没有 XboxLive 权限，就自动换下一个，不用你管。自己注册一个会更稳，但门槛不在启动器这边——见下面那个按钮的说明。</div>
+      <div class="sr-sub" style="margin-top:6px">登录时必须带一个「属于某个 Azure 应用」的 ID。默认用启动器内置的三个公开标识，从「公共标识 3」开始，某个被微软停用、限流或没有 XboxLive 权限就自动换下一个，不用你管。登录成功过的那个会记 6 小时，这段时间里优先用它，省得每次都从头试。自己注册一个会更稳，但门槛不在启动器这边——见下面那个按钮的说明。</div>
       <div id="msMode" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"></div>
       <div id="msBuiltinBox" style="margin-top:12px"></div>
       <div id="msCustomBox" style="display:none;margin-top:12px"></div>
@@ -567,7 +576,7 @@ export function renderSettings(data, ctx) {
       const srcEl = p.querySelector('#msSrc');
       if (srcEl) {
         srcEl.textContent = m === 'builtin'
-          ? '当前：内置标识（按 1→2→3 顺序试，一个失败自动换下一个）'
+          ? '当前：内置标识（按上面列出的顺序试，一个失败自动换下一个）'
           : (state.config.msClientId ? `当前：你自己的 ID（${state.config.msClientId}）` : '当前：还没填，用自己的 ID 时登录不可用');
       }
       for (const b of modeWrap.children) b.classList.toggle('selected', b.dataset.mode === m);

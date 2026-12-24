@@ -46,6 +46,7 @@ function depHint(v) {
 function showDeps(deps, kind, instanceId, onJump, opts = {}) {
   const rootVersionId = typeof opts === 'string' ? opts : opts.rootVersionId;
   const cf = typeof opts === 'object' && opts && opts.cf;
+  const cfVersion = typeof opts === 'object' && opts ? opts.cfVersion : null;
   return new Promise((resolve) => {
     const root = document.getElementById('modal-root');
     const wrap = document.createElement('div');
@@ -71,8 +72,14 @@ function showDeps(deps, kind, instanceId, onJump, opts = {}) {
       } else iconBox.innerHTML = icon('box');
       const name = document.createElement('div');
       name.style.cssText = 'flex:1;font-size:12.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-      name.textContent = d.title + (d.depth > 1 ? '（二级前置）' : '');
+      name.textContent = d.title + (d.depth > 1 ? `（${d.depth > 2 ? d.depth + ' 级' : '二级'}前置）` : '');
       if (d.depth > 1) name.style.paddingLeft = '8px';
+      if (d && d.fileName === '') {
+        name.textContent += ' · 没找到适配版本';
+        name.style.color = 'rgba(24,25,29,.55)';
+        check.classList.remove('on');
+        chosen.delete(d.projectId);
+      }
       const check = document.createElement('span');
       check.className = 'check on';
       check.innerHTML = icon('check');
@@ -92,14 +99,14 @@ function showDeps(deps, kind, instanceId, onJump, opts = {}) {
 
     const actions = wrap.querySelector('.modal-actions');
     const btnAll = capsule({
-      label: deps.length > 2 ? '全部装好（含二级）' : '安装勾选的前置', cls: 'sm selected',
+      label: deps.some((d) => d.depth > 1) ? '全部装好（含前置的前置）' : '安装勾选的前置', cls: 'sm selected',
       onClick: async () => {
         btnAll.querySelector('span').textContent = '安装中';
         try {
           if (cf) {
-            for (const d of deps.filter((x) => chosen.has(x.projectId))) {
-              await W.installContentCFDep({ projectId: d.projectId, kind, instanceId });
-            }
+            const ids = deps.filter((x) => chosen.has(x.projectId)).map((x) => x.projectId);
+            const r = await W.installContentCFDeps({ version: cfVersion, kind, instanceId, projectIds: ids });
+            if (r && r.failed && r.failed.length) toast(`有 ${r.failed.length} 个前置没装成：${r.failed[0]}`, 5000);
           } else if (rootVersionId) {
             await W.installDependencyTree({ versionId: rootVersionId, kind, instanceId });
           } else {
@@ -476,15 +483,17 @@ export function renderContent(kind, ctx) {
           btn.querySelector('span').textContent = '检查前置';
           try {
             const isCF = (project.source || 'modrinth') === 'curseforge';
-            if (isCF && kind === 'modpack') return toast('CurseForge 整合包这一版还不支持，先用 Modrinth 的 .mrpack');
+            if (isCF && kind === 'modpack') return toast('CurseForge 整合包请在它的页面下载 zip，再直接拖进启动器窗口导入（自动识别 manifest.json）', 6000);
             let deps = [];
             if (kind === 'mod' || kind === 'shader' || kind === 'resourcepack') {
               try {
-                deps = isCF ? await W.contentCfDeps({ version: v }) : await W.contentDependencyTree({ versionId: v.id });
+                deps = isCF
+                  ? await W.contentCfDeps({ version: v, kind, instanceId })
+                  : await W.contentDependencyTree({ versionId: v.id });
               } catch {}
             }
             if (deps.length) {
-              const go = await showDeps(deps, kind, instanceId, (d) => openDetail({ id: d.projectId, slug: d.slug, title: d.title, description: '' }), { rootVersionId: isCF ? null : v.id, cf: isCF });
+              const go = await showDeps(deps, kind, instanceId, (d) => openDetail({ id: d.projectId, slug: d.slug, title: d.title, description: '' }), { rootVersionId: isCF ? null : v.id, cf: isCF, cfVersion: isCF ? v : null });
               if (!go) {
                 btn.classList.remove('selected');
                 btn.querySelector('span').textContent = '下载';
