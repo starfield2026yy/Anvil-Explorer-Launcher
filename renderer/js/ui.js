@@ -439,18 +439,40 @@ export function taskFloat(title, taskId = '') {
   actions.append(hideBtn);
   if (taskId) {
     let asked = false;
+    let retry = null;
     const cancelBtn = capsule({ label: '取消', cls: 'sm', onClick: async () => {
       if (asked) return;
       asked = true;
       cancelBtn.querySelector('span').textContent = '取消中…';
       let ok = false;
       try { ok = await window.ael.cancelTask(taskId); } catch {}
-      if (!ok) { asked = false; cancelBtn.querySelector('span').textContent = '取消'; toast('这个任务已经结束了'); }
+      if (!ok) {
+        // 主进程说没这个任务：面板本身就是个已经死掉的壳，直接收掉，
+        // 别再让它挂在右下角、底下还继续下着东西。
+        asked = false;
+        cancelBtn.querySelector('span').textContent = '取消';
+        writeDone();
+        toast('这个任务已经结束了');
+        return;
+      }
+      // 取消指令收到了，但下载可能是卡在一个不受 signal 管的环节：
+      // 6 秒还没收工就允许再点一次，别让按钮永久变成「取消中…」。
+      clearTimeout(retry);
+      retry = setTimeout(() => {
+        if (!floatBox) return;
+        asked = false;
+        cancelBtn.querySelector('span').textContent = '取消';
+      }, 6000);
     } });
     actions.append(cancelBtn);
   }
   floatBox.appendChild(actions);
   document.body.appendChild(floatBox);
+  function writeDone() {
+    floatBox?.remove();
+    floatBox = null;
+    if (miniBall) { miniBall.remove(); miniBall = null; }
+  }
   return {
     update(p, text) {
       const bar = floatBox.querySelector('.progress > i');
@@ -459,11 +481,7 @@ export function taskFloat(title, taskId = '') {
       if (sub) sub.textContent = `${Math.round(p * 100)}% · ${text || ''}`;
       paintBall(p);
     },
-    done() {
-      floatBox?.remove();
-      floatBox = null;
-      if (miniBall) { miniBall.remove(); miniBall = null; }
-    },
+    done() { writeDone(); },
   };
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "ael",
   "productName": "Anvil Explorer Launcher",
-  "version": "1.13.7",
+  "version": "1.13.9",
   "homepage": "https://anvil-explorer-launcher.netlify.app/",
   "description": "AEL — Anvil Explorer Launcher",
   "main": "electron/main.js",
@@ -9,9 +9,8 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable --x64",
+    "dist": "npm run dist:setup",
     "dist:dir": "electron-builder --win dir --x64",
-    "dist:portable": "electron-builder --win portable --x64 --prepackaged dist/win-unpacked",
     "dist:setup": "electron-builder --win portable --x64 --prepackaged dist/win-unpacked -c.portable.artifactName=\"AEL-${version}-Setup.exe\""
   },
   "build": {

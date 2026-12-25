@@ -38,6 +38,39 @@ const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
 const RENDERER = path.join(ROOT, 'renderer');
 
+/* ---------------- 运行时目录重定向 ----------------
+ * Electron 默认把 Cache / GPUCache / Session Storage / Local Storage / Crashpad 全塞进
+ * %APPDATA%\Anvil Explorer Launcher。数据目录明明选在 D 盘，打开一看 C 盘还是长出一大片，
+ * 玩家会直接判定「安装时选的位置根本没生效」。
+ * 所以在 ready 之前就把 userData 钉到数据目录下的 runtime\ 里，一个文件都不留给 C 盘。
+ * （%APPDATA%\Anvil Explorer Launcher\installed.json 这个标记要留着，卸载时靠它找数据。） */
+function earlyBaseDir() {
+  if (process.env.PORTABLE_EXECUTABLE_DIR) return process.env.PORTABLE_EXECUTABLE_DIR;
+  try { return path.dirname(process.execPath); } catch { return process.cwd(); }
+}
+
+function earlyDataRoot() {
+  try {
+    const mark = setupWizard.installedInfo();
+    if (mark) return mark.dataRoot || path.join(setupWizard.appDataHome(), 'data');
+  } catch {}
+  return path.join(earlyBaseDir(), 'AnvilExplorerData');
+}
+
+try {
+  const argv0 = process.argv.slice(1);
+  const wizardOnly = argv0.some((a) => a === '--setup' || a === '--uninstall');
+  if (!wizardOnly) {
+    const runtime = path.join(earlyDataRoot(), 'runtime');
+    fs.mkdirSync(runtime, { recursive: true });
+    app.setPath('userData', runtime);
+    try { app.setPath('sessionData', runtime); } catch {}
+    try { app.setPath('crashDumps', path.join(runtime, 'crashes')); } catch {}
+  }
+} catch (e) {
+  console.log('[ael] 运行时目录重定向失败：' + (e && e.message ? e.message : e));
+}
+
 // 所有 IPC 抛出去的错误统一翻成人话：界面上再也不会直接冒出 HTTP 404 / ENOTFOUND 这种字眼。
 // 这里包一层比在 100 多个 handler 里逐个改安全，也不影响日志里的原始错误。
 const rawHandle = ipcMain.handle.bind(ipcMain);
@@ -67,7 +100,10 @@ function publishLaunchState(next) {
 
 /* ---------------- 配置 ---------------- */
 
-function legacyRoot() { return app.getPath('userData'); }
+// 旧版的 userData 就是 %APPDATA%\Anvil Explorer Launcher（config、minecraft 全在里面）。
+// 现在 userData 被重定向到数据目录下的 runtime，这个函数要返回「老的真正位置」，
+// 设置页的「从旧位置迁移」和卸载清单都指着它。
+function legacyRoot() { return setupWizard.appDataHome(); }
 
 /** 软件本体所在目录：便携版必须用 PORTABLE_EXECUTABLE_DIR，否则 exe 在 %TEMP% 里会被清掉 */
 function appBaseDir() {
@@ -134,8 +170,18 @@ function userRoot() {
   let custom = null;
   try { custom = store && store.get ? store.get('dataRoot') : null; } catch { custom = null; }
   if (custom) return custom;
+  // 安装版：向导里选的数据目录说了算。老版本在 %APPDATA%\Anvil Explorer Launcher 里
+  // 留过 minecraft/java，不能因为「那儿有数据」就把新装的数据又搬回 C 盘。
+  try {
+    const mark = setupWizard.installedInfo ? setupWizard.installedInfo() : null;
+    if (mark && mark.dataRoot) {
+      const d = mark.dataRoot;
+      fs.mkdirSync(d, { recursive: true });
+      return d;
+    }
+  } catch {}
   const def = defaultRoot();
-  // 老用户的数据还在 AppData：先继续用着，设置里给一键迁移，别让人以为存档丢了
+  // 便携版老用户的数据还在 AppData：先继续用着，设置里给一键迁移，别让人以为存档丢了
   if (def !== legacyRoot() && !hasGameData(def) && hasGameData(legacyRoot())) return legacyRoot();
   return def;
 }
@@ -615,10 +661,17 @@ function taskSignal(id) {
 
 function registerIpc() {
   ipcMain.handle('task:cancel', async (e, id) => {
-    const ac = taskAborts.get(String(id || ''));
-    if (!ac) return false;
-    ac.abort();
-    return true;
+    const key = String(id || '');
+    const ac = taskAborts.get(key);
+    if (ac) { ac.abort(); return true; }
+    // 点了取消但还没走到真正下载那一步时（比如「安装」按钮先等在准备 Java），
+    // 这个 key 根本还没登记，直接返回 false 会让界面弹出「任务已经结束」，
+    // 而底下该下的东西照样在下 —— 所以只有一个任务在跑时就把它停掉。
+    if (taskAborts.size === 1) {
+      const only = taskAborts.values().next().value;
+      if (only) { only.abort(); return true; }
+    }
+    return false;
   });
 
   // Java 探测要认得启动器自己的运行时目录（内置解压/自动安装都放这儿）
@@ -1734,7 +1787,13 @@ function registerIpc() {
     const want = Number(major) || 17;
     const hit = list.find((j) => Number(j.major) === want);
     if (hit) return { path: hit.path, java: list, installed: true, text: `已经有 Java ${want}` };
-    const bin = await javaauto.ensure({ userRoot: userRoot(), major: want, detected: list, onProgress: report, onLog: log });
+    // 登记成可取消任务：版本页点了「安装」后先卡在这步下 Java，
+    // 这时浮窗上的取消必须真能停下来，不能弹「任务已经结束」然后照旧在下。
+    const t = taskSignal('java');
+    let bin;
+    try {
+      bin = await javaauto.ensure({ userRoot: userRoot(), major: want, detected: list, onProgress: report, onLog: log, signal: t.signal });
+    } finally { t.done(); }
     return { path: bin, java: await javaUtil.detect(), installed: true, text: `Java ${want} 已安装` };
   });
   // 选择面板用的完整清单：内置 / 已解压 / 系统 / 手动导入
@@ -1752,7 +1811,11 @@ function registerIpc() {
     const ready = javart.launcherInstalled(userRoot()).find((i) => i.major === want)
       || list.find((j) => Number(j.major) === want);
     if (ready) return { path: ready.path, major: want, installed: true, text: `Java ${want} 已就绪` };
-    const bin = await javaauto.ensure({ userRoot: userRoot(), major: want, detected: list, onProgress: report, onLog: log });
+    const t = taskSignal('java');
+    let bin;
+    try {
+      bin = await javaauto.ensure({ userRoot: userRoot(), major: want, detected: list, onProgress: report, onLog: log, signal: t.signal });
+    } finally { t.done(); }
     return { path: bin, major: want, installed: true, java: await javaUtil.detect(), text: `Java ${want} 已安装` };
   });
 

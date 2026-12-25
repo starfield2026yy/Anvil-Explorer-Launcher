@@ -394,11 +394,8 @@ async function doInstall() {
       language: langChoice === 'auto' ? 'auto' : lang,
     });
     info.installed = out;
+    // 不自动拉起：完成页给「现在就启动」和「完成」两颗按钮，玩家点哪个算哪个
     screenDone(out);
-    // 勾了「安装完成后立即启动」就该自己起来，不能只多一个按钮让人再点一次
-    if (opts.launchAfter && out && out.exe) {
-      setTimeout(() => { try { W.launch(out.exe); } catch {} }, 600);
-    }
   } catch (e) {
     screenError(e && e.message ? e.message : String(e));
   }

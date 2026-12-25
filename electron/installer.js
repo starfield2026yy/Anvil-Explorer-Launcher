@@ -240,10 +240,15 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
   // 放在程序目录里面也能装，但卸载删程序目录时会一起没，界面上要提示。
   const defData = path.join(appDataHome(), 'data');
   let dataRoot = (wantData && String(wantData).trim()) || defData;
+  // 相对路径一律按「相对 exe 当前目录」落下来，双击安装包时那个目录就是安装包所在的文件夹，
+  // 会在玩家眼皮底下冒出一个空的 data。这里统一转绝对路径，落点不对就退回默认。
   try { dataRoot = path.resolve(dataRoot); } catch {}
-  if (dataRoot === path.resolve(dst) || dataRoot.startsWith(path.resolve(dst) + path.sep)) {
+  const inDir = (p, dir) => p === path.resolve(dir) || p.startsWith(path.resolve(dir) + path.sep);
+  if (inDir(dataRoot, dst)) {
     throw new Error('数据目录不能放在安装目录里面，否则卸载时存档会被一起删掉；换一个位置');
   }
+  let dataIgnored = false;
+  if (inDir(dataRoot, src)) { dataRoot = defData; dataIgnored = true; }
   fs.mkdirSync(dataRoot, { recursive: true });
   const cfgFile = path.join(dataRoot, 'config.json');
   if (!exists(cfgFile)) {
@@ -255,6 +260,12 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
       fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2), 'utf8');
     } catch {}
   }
+
+  // 早先版本在安装包所在目录里留下过空的 data（相对路径落下来的），顺手清掉
+  try {
+    const stray = path.join(src, 'data');
+    if (exists(stray) && fs.readdirSync(stray).length === 0) fs.rmdirSync(stray);
+  } catch {}
 
   const targetExe = path.join(dst, path.basename(process.execPath));
   const mark = { version, installDir: dst, dataRoot, installedAt: new Date().toISOString() };
@@ -299,7 +310,7 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
   await writeRegistry(targetExe, version);
 
   onProgress(1, '安装完成');
-  return { target: dst, exe: targetExe, dataRoot, adopted, shortcuts };
+  return { target: dst, exe: targetExe, dataRoot, adopted, shortcuts, dataIgnored };
 }
 
 /* ---------------- 卸载 ---------------- */

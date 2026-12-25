@@ -141,7 +141,7 @@ async function ensure(opts) {
   return promise;
 }
 
-async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () => {}, detected = [] }) {
+async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () => {}, detected = [], signal = null }) {
   const have = installed(userRoot, major, detected);
   if (have) { onLog(`已经有 Java ${major}：${have}`); return have; }
 
@@ -216,6 +216,13 @@ async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () 
   } catch {}
 
   const ac = new AbortController();
+  // 外层（版本安装 / 设置页）的取消信号要能一路传到这儿的下载：
+  // 否则玩家点了取消，Java 安装包还在后台默默下完。
+  const relay = () => ac.abort();
+  if (signal) {
+    if (signal.aborted) throw new Error('下载已取消');
+    signal.addEventListener('abort', relay, { once: true });
+  }
   try {
     await net.download([direct, url].filter(Boolean), cache, {
       minSize: 20 * 1024 * 1024,
@@ -229,6 +236,8 @@ async function ensureInner({ userRoot, major, onProgress = () => {}, onLog = () 
     try { fs.unlinkSync(cache); } catch {}
     if (/已取消|abort/i.test(err.message || '')) throw new Error('下载已取消');
     throw new Error(`下载 Java ${major} 失败（${err.message}）`);
+  } finally {
+    if (signal) signal.removeEventListener('abort', relay);
   }
   const st = fs.existsSync(cache) ? fs.statSync(cache) : { size: 0 };
   if (!st.size || st.size < 5 * 1024 * 1024) {

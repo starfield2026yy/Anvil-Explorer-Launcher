@@ -40,15 +40,21 @@ npm start
 
 ## 打包成 EXE
 
-```bash
-# 便携版（单文件，免安装；双击直接进启动器）
-npm run dist
+对外只发一个包：**安装包**。
 
-# 安装包（带自己的安装向导）
+```bash
+# 1. 先出未压缩目录（rcedit 写图标和版本信息都在这一步之后做）
+npm run dist:dir
+
+# 2. 用打好标的目录压出安装包
 npm run dist:setup
 ```
 
-`dist:setup` 打出来的是 `AEL-<版本>-Setup.exe`：一个文件名带 `Setup` 的便携包，双击进安装向导。需要在 Windows 上执行；首次会下载 Electron 与 builder 依赖。
+`dist:setup` 打出来的是 `AEL-<版本>-Setup.exe`，双击进安装向导。需要在 Windows 上执行；首次会下载 Electron 与 builder 依赖。
+
+打包顺序不能反：`--win portable` / `--win dir` 都会重建 `win-unpacked`，先压包再 rcedit 的话，图标和版本信息会被冲回裸 Electron。正确做法是 `dist:dir` → rcedit 改 `dist/win-unpacked/"Anvil Explorer Launcher.exe"` → `dist:setup`。
+
+**不单独发行便携版。** 向导本身要靠「解压出来一份程序再复制到目标目录」这条路，所以 `--win portable` 仍是内部载体，但它只以 `-Setup.exe` 的名字出现，不额外放一个双击即用的免安装 exe。
 
 ### 安装向导 / 卸载
 
@@ -58,8 +64,8 @@ npm run dist:setup
 
 几个关键决定：
 
-- **不额外背运行时**。便携版 exe 本身就是自解压包，安装 = 把当前解压出来的这份程序复制到 `%LOCALAPPDATA%\Programs\Anvil Explorer Launcher`，再建快捷方式、写卸载注册表项。体积只多一个和现在一样的包。
-- **安装版的数据在 `%APPDATA%\Anvil Explorer Launcher\data`**（`install.json` 存在时 `defaultRoot()` 走这条），不塞进安装目录。便携版仍是 exe 旁边的 `AnvilExplorerData`。
+- **不额外背运行时**。安装包 exe 本身就是自解压包，安装 = 把当前解压出来的这份程序复制到 `%LOCALAPPDATA%\Programs\Anvil Explorer Launcher`，再建快捷方式、写卸载注册表项。体积只多一个和现在一样的包。
+- **数据目录在向导里单独选**，默认 `%APPDATA%\Anvil Explorer Launcher\data`，记录在 `install.json` 的 `dataRoot` 里；选到 D 盘也只写 D 盘。Electron 自己的 `Cache` / `GPUCache` / `Session Storage` / `Crashpad` 一并重定向到数据目录下的 `runtime\`，`%APPDATA%\Anvil Explorer Launcher` 只留 `installed.json` 这一份卸载标记。
 - **卸载是同一个 exe 的 `--uninstall`**，控制面板里的 `UninstallString` 就指向它。界面先列清单：程序本体（含内置 JRE）、桌面/开始菜单快捷方式、控制面板卸载项、Crashpad 崩溃报告 → 一定会删；玩家数据（存档 / 实例 / 皮肤库 / 配置）单独一条，显示路径与体积，默认保留、勾选才删。程序目录不能在自己还在跑的时候删，所以最后交给一段临时批处理等进程退出后 `rmdir`。
 
 ## 目录结构

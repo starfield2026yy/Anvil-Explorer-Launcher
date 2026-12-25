@@ -180,20 +180,22 @@ export function renderDownload(data, ctx) {
         const versionId = v.id;
         const name = input.value.trim() || versionId;
         const loader = Object.entries(chosen).find(([, ver]) => ver);
-        // 装原版时任务 id 是版本号，装加载器时是 'loader'（和主进程上报进度的 id 一致）
+        // 自己发一个任务号并且原样传给主进程：浮窗上的「取消」找的就是这个 key，
+        // 两边对不上的话点取消只会弹「任务已经结束」，底下该下的东西照样在下。
+        const taskId = (loader ? 'loader-' : 'ver-') + versionId + '-' + Date.now().toString(36);
         const task = taskFloat(
           `安装 ${versionId}${loader ? ' · ' + LOADERS.find((l) => l.id === loader[0]).label : ''}`,
-          loader ? 'loader' : versionId,
+          taskId,
         );
         try {
           await ensureJavaPrompt({ gameVersion: versionId });
           if (loader) {
-            const res = await W.installLoader({ kind: loader[0], gameVersion: versionId, loaderVersion: loader[1], name });
+            const res = await W.installLoader({ kind: loader[0], gameVersion: versionId, loaderVersion: loader[1], name, taskId });
             task.done();
             await refresh('instances');
             state.config.selectedInstance = res.id;
           } else {
-            await W.installVanilla({ versionId, officialUrl: v.url, name });
+            await W.installVanilla({ versionId, officialUrl: v.url, name, taskId });
             task.done();
             await refresh('instances');
             state.config.selectedInstance = versionId;
