@@ -2,7 +2,7 @@
 import { state, refresh, navigate, applyWallpaper } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, confirmDanger, emptyState, el } from '../ui.js';
 import { SkinViewer } from '../skin.js';
-import { openSkinLibrary } from './skinlib.js';
+import { setSkinTarget } from './skinlib.js';
 
 const W = window.ael;
 
@@ -234,15 +234,12 @@ export function renderAccounts(data, ctx) {
         });
         if (!choice) return;
         if (choice === 'library') {
-          await openSkinLibrary({
+          setSkinTarget({
             accountId: acc.id,
-            accountName: acc.name,
-            accountType: acc.type,
             mode: state.config.skinlibView === '2d' ? '2d' : '3d',
-            variant: acc.variant || 'classic',
-            currentPath: acc.skinPath || '',
-            onApplied: async () => { await refresh('accounts'); await loadPreview(); },
+            onApplied: async () => { await refresh('accounts'); },
           });
+          navigate('skinlib');
           return;
         }
         if (choice === 'variant') {

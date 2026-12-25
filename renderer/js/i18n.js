@@ -712,12 +712,14 @@ export function watchDom() {
 
 /** 切语言：存进 config，整页立即重刷 */
 export async function applyLang(id, { persist = true } = {}) {
-  const next = LANGS.some((l) => l.id === id) ? id : 'zh-CN';
-  if (next === current) { translateDom(); return next; }
+  // 'auto' = 跟随系统：存的是 auto，实际用哪套每次启动现算
+  const isAuto = id === 'auto';
+  const next = isAuto ? detectLang() : (LANGS.some((l) => l.id === id) ? id : 'zh-CN');
+  if (next === current && !isAuto) { translateDom(); return next; }
   const prev = current;
   current = next;
   document.documentElement.lang = LANG_TAG[next] || next;
-  if (persist) { try { await window.ael.setConfig('language', next); } catch {} }
+  if (persist) { try { await window.ael.setConfig('language', isAuto ? 'auto' : next); } catch {} }
   // 表是按中文原文建的：只有「从简体出发」才能就地替换文字。
   // 从任何非简体切到另一种语言（繁→简、en→ja…），原文已经不在页面上了，只能整页重画。
   if (prev !== 'zh-CN') {
@@ -728,8 +730,21 @@ export async function applyLang(id, { persist = true } = {}) {
   return next;
 }
 
+/** 系统语言 → 我们支持的那几个。匹配不上就英文（跟"面向世界"的默认一致） */
+export function detectLang() {
+  const raw = String((typeof navigator !== 'undefined' && navigator.language) || 'en').toLowerCase();
+  if (raw.startsWith('zh')) {
+    return /(tw|hk|mo|hant)/.test(raw) ? 'zh-TW' : 'zh-CN';
+  }
+  const short = raw.split('-')[0];
+  const hit = LANGS.find((l) => l.id === short);
+  return hit ? hit.id : 'en';
+}
+
+/** id 可以是具体语言，也可以是 'auto'（跟随系统） */
 export function initLang(id) {
-  current = LANGS.some((l) => l.id === id) ? id : 'zh-CN';
+  const want = id === 'auto' ? detectLang() : id;
+  current = LANGS.some((l) => l.id === want) ? want : 'zh-CN';
   document.documentElement.lang = LANG_TAG[current] || current;
   watchDom();
   translateDom();

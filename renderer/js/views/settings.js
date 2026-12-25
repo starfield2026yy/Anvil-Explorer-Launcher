@@ -1,7 +1,7 @@
 // 设置页
 import { state, setWallpaper, applyWallpaper, setUiStyle } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, javaPicker, wallpaperGallery, el } from '../ui.js';
-import { LANGS, getLang, langLabel, applyLang, translateDom } from '../i18n.js';
+import { LANGS, getLang, langLabel, applyLang, detectLang, translateDom } from '../i18n.js';
 
 const W = window.ael;
 
@@ -94,7 +94,7 @@ export function renderSettings(data, ctx) {
     const show = (i) => { info = i; line.textContent = i.current; line.title = i.current; };
     W.dataInfo().then(show).catch(() => { line.textContent = '读取失败'; });
 
-    const move = capsule({ label: '迁移', icon: 'download', cls: 'sm', title: '把现有数据搬到软件目录', onClick: async () => {
+    const move = capsule({ label: '迁移', icon: 'download', cls: 'sm', title: '把现有数据搬到默认位置', onClick: async () => {
       const target = (info && info.default) || '';
       const ok = await modal({
         title: '迁移数据目录',
@@ -389,16 +389,22 @@ export function renderSettings(data, ctx) {
       pop.className = 'lang-menu';
       pop.setAttribute('role', 'listbox');
       pop.dataset.noI18n = '1';
-      for (const l of LANGS) {
+      // 第一项固定是「跟随系统」：选了就存 auto，启动时按系统语言挑一套
+      const labelOf = (id) => (LANGS.find((x) => x.id === id) || {}).label || id;
+      const items = [{ id: 'auto', label: `跟随系统（现在会是 ${labelOf(detectLang())}）` }, ...LANGS];
+      for (const l of items) {
+        const on = l.id === 'auto'
+          ? state.config.language === 'auto'
+          : (state.config.language !== 'auto' && l.id === getLang());
         const row = document.createElement('button');
         row.type = 'button';
-        row.className = 'lang-item' + (l.id === getLang() ? ' on' : '');
+        row.className = 'lang-item' + (on ? ' on' : '');
         row.setAttribute('role', 'option');
         row.innerHTML = `<span>${l.label}</span><svg class="icon" viewBox="0 0 24 24"><use href="#i-check"/></svg>`;
-        if (l.id !== getLang()) row.querySelector('.icon').style.visibility = 'hidden';
+        if (!on) row.querySelector('.icon').style.visibility = 'hidden';
         row.addEventListener('click', async () => {
           closeMenu();
-          if (l.id === getLang()) return;
+          if (on) return;
           state.config.language = l.id;
           await applyLang(l.id);
           toast(`界面语言已切成 ${l.label}`);

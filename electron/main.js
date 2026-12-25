@@ -12,6 +12,7 @@ const versions = require('./core/versions');
 const installer = require('./core/install');
 const modrinth = require('./core/modrinth');
 const curseforge = require('./core/curseforge');
+const setupWizard = require('./installer');
 const remoteicon = require('./core/remoteicon');
 const launcher = require('./core/launch');
 const javaUtil = require('./core/java');
@@ -76,6 +77,24 @@ function appBaseDir() {
 
 /** 默认数据目录：软件本体所在目录旁边的 AnvilExplorerData，不再一股脑塞 C 盘 AppData */
 function defaultRoot() {
+  // 安装版例外：程序在 Program Files / LocalAppData\Programs 里，数据放 %APPDATA%，
+  // 这样「删程序目录」不会顺手把存档带走，卸载才有「保留数据」这个选项
+  try {
+    // installedInfo 会先看 exe 旁的 install.json，再看 %APPDATA%\installed.json 的副本：
+    // 标记被杀软或手滑删掉时，仍然认得自己是安装版，数据不会掉回安装目录里。
+    const mark = setupWizard.installedInfo ? setupWizard.installedInfo() : setupWizard.installedMark();
+    if (mark) {
+      const d = mark.dataRoot || path.join(setupWizard.appDataHome(), 'data');
+      fs.mkdirSync(d, { recursive: true });
+      fs.accessSync(d, fs.constants.W_OK);
+      // 自愈：exe 旁边的标记不见了就补一份，省得每次都要去 %APPDATA% 对账
+      try {
+        const local = path.join(setupWizard.exeDir(), setupWizard.MARK);
+        if (!fs.existsSync(local)) fs.writeFileSync(local, JSON.stringify(mark, null, 2), 'utf8');
+      } catch {}
+      return d;
+    }
+  } catch {}
   try {
     const d = path.join(appBaseDir(), 'AnvilExplorerData');
     fs.mkdirSync(d, { recursive: true });
@@ -1618,8 +1637,9 @@ function registerIpc() {
     current: userRoot(),
     legacy: legacyRoot(),
     install: appBaseDir(),
-    default: path.join(appBaseDir(), 'AnvilExplorerData'),
-    portable: !!process.env.PORTABLE_EXECUTABLE_DIR,
+    // 默认位置按版本走：安装版是 %APPDATA%\...\data，便携版才是 exe 旁边的 AnvilExplorerData
+    default: defaultRoot(),
+    portable: !!(process.env.PORTABLE_EXECUTABLE_DIR && !setupWizard.installedInfo()),
   }));
 
   // 一键迁移：把现有 minecraft / cache / java / media / plugins 全部搬到新目录
@@ -1647,6 +1667,8 @@ function registerIpc() {
     }
     if (done === 0) throw new Error('当前目录没有可迁移的数据');
     store.set('dataRoot', to);
+    // 安装版：把标记里的 dataRoot 一起更新，否则卸载时会按旧路径找数据
+    try { setupWizard.setDataRoot && setupWizard.setDataRoot(to); } catch {}
     return { target: to, moved: done, size: dirSize(to) };
   });
 
@@ -2199,7 +2221,139 @@ function createWindow(port) {
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 }
 
+/* ---------------- 安装 / 卸载向导 ---------------- */
+
+// 便携版 exe 会把自己解到 %TEMP% 再运行，所以「安装」= 把当前这份程序复制到目标目录。
+// 卸载走同一个 exe（--uninstall），控制面板里的 UninstallString 也是它。
+function registerInstallerIpc() {
+  const send = (ch, payload) => { try { if (installerWin && !installerWin.isDestroyed()) installerWin.webContents.send(ch, payload); } catch {} };
+  const progress = (p, text) => send('setup:progress', { p, text });
+
+  ipcMain.handle('setup:info', () => {
+    const ver = appVersion.read(ROOT);
+    const src = setupWizard.exeDir();
+    // 玩家如果已经装过、而且用的是内置壁纸，向导就用同一张，不要一进来像换了个软件
+    let wallpaperUrl = '/assets/wallpapers/wallpaper1.png';
+    try {
+      const info = setupWizard.installedInfo();
+      const cfgFile = path.join((info && info.dataRoot) || path.join(setupWizard.appDataHome(), 'data'), 'config.json');
+      const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) || {};
+      const wp = cfg.wallpaper || {};
+      if (wp.type === 'builtin' && wp.id) {
+        const files = fs.readdirSync(ASSETS + '/wallpapers').filter((f) => /\.(png|jpg|jpeg)$/i.test(f)).sort();
+        const f = files[(Number(wp.id) || 1) - 1];
+        if (f) wallpaperUrl = `/assets/wallpapers/${f}`;
+      }
+    } catch {}
+    return {
+      mode: process.argv.includes('--uninstall') ? 'uninstall' : 'install',
+      version: ver.version,
+      build: ver.build,
+      source: src,
+      target: setupWizard.defaultTarget(),
+      dataRoot: path.join(setupWizard.appDataHome(), 'data'),
+      appDataHome: setupWizard.appDataHome(),
+      desktop: setupWizard.desktopPath(),
+      startMenu: setupWizard.startMenuPath(),
+      wallpaperUrl,
+      needBytes: setupWizard.dirSize(src),
+      freeBytes: (() => { try { const s = fs.statfsSync(setupWizard.defaultTarget()); return s.bavail * s.bsize; } catch { return null; } })(),
+      installed: !!(setupWizard.installedInfo ? setupWizard.installedInfo() : setupWizard.installedMark()),
+    };
+  });
+
+  ipcMain.handle('setup:pickDataDir', async (e, cur) => {
+    const r = await dialog.showOpenDialog(installerWin, {
+      title: '选择数据目录',
+      defaultPath: cur || path.join(setupWizard.appDataHome(), 'data'),
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: '选这个文件夹',
+    });
+    return r.canceled ? null : r.filePaths[0];
+  });
+
+  ipcMain.handle('setup:pickDir', async () => {
+    const r = await dialog.showOpenDialog(installerWin, {
+      title: '选择安装位置',
+      defaultPath: setupWizard.defaultTarget(),
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: '选这个文件夹',
+    });
+    if (r.canceled || !r.filePaths.length) return null;
+    return path.join(r.filePaths[0], 'Anvil Explorer Launcher');
+  });
+
+  ipcMain.handle('setup:start', async (e, payload = {}) => {
+    const ver = appVersion.read(ROOT);
+    const out = await setupWizard.install({
+      target: payload.target,
+      dataRoot: payload.dataRoot,
+      desktopShortcut: payload.desktopShortcut !== false,
+      startMenuShortcut: payload.startMenuShortcut !== false,
+      language: payload.language || 'zh-CN',
+      version: ver.version,
+    }, progress);
+    return out;
+  });
+
+  ipcMain.handle('setup:launch', async (e, exe) => {
+    const target = exe || process.execPath;
+    try { spawn(target, [], { detached: true, stdio: 'ignore', cwd: path.dirname(target) }).unref(); } catch {}
+    setTimeout(() => app.quit(), 400);
+    return true;
+  });
+
+  ipcMain.handle('unsetup:info', () => {
+    const plan = setupWizard.uninstallPlan();
+    return { ...plan, version: appVersion.read(ROOT).version };
+  });
+
+  ipcMain.handle('unsetup:start', async (e, payload = {}) => {
+    const out = await setupWizard.uninstall({ deleteData: !!payload.deleteData }, progress);
+    return out;
+  });
+
+  ipcMain.handle('setup:quit', () => { app.quit(); return true; });
+  ipcMain.on('setup:minimize', () => { try { if (installerWin) installerWin.minimize(); } catch {} });
+}
+
+let installerWin = null;
+async function startInstallerWindow(mode) {
+  registerInstallerIpc();
+  const port = await startHttpServer();
+  installerWin = new BrowserWindow({
+    width: 880,
+    height: 620,
+    resizable: false,
+    frame: false,
+    thickFrame: true,
+    show: false,
+    backgroundColor: '#111418',
+    icon: path.join(ASSETS, 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-install.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  installerWin.loadURL(`http://127.0.0.1:${port}/install.html?mode=${mode}`);
+  installerWin.once('ready-to-show', () => installerWin.show());
+  installerWin.on('closed', () => {
+    installerWin = null;
+    if (httpServer) { try { httpServer.close(); } catch {} }
+  });
+}
+
 app.whenReady().then(async () => {
+  // 安装 / 卸载模式：不建 store、不碰数据目录，只跑向导
+  const argv = process.argv.slice(1);
+  // 「安装包」= 文件名带 Setup 的便携版 exe。双击它走向导；
+  // 普通便携版、已经装好的那份都不会进这里。
+  const portableFile = process.env.PORTABLE_EXECUTABLE_FILE || '';
+  const isSetupExe = /setup/i.test(path.basename(portableFile));
+  if (argv.includes('--uninstall')) return startInstallerWindow('uninstall');
+  if (argv.includes('--setup') || isSetupExe) return startInstallerWindow('install');
   store = new Store(path.join(userRoot(), 'config.json'), DEFAULTS);
   fs.mkdirSync(path.join(userRoot(), 'media'), { recursive: true });
   // 修好 offlineUuid 之后，旧账号库里的错误 UUID 必须一起改过来

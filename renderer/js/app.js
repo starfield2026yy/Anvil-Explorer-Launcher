@@ -7,7 +7,7 @@ import { renderDownload } from './views/download.js';
 import { renderLink } from './views/link.js';
 import { renderSettings } from './views/settings.js';
 import { renderInstance } from './views/instance.js';
-import { openSkinLibrary } from './views/skinlib.js';
+import { renderSkinlib, setSkinTarget } from './views/skinlib.js';
 import { importPackFlow } from './importpack.js';
 import { initLang, translateDom, getLang } from './i18n.js';
 
@@ -38,6 +38,7 @@ const NAV = [
 
 const VIEWS = {
   start: renderStart,
+  skinlib: renderSkinlib,
   accounts: renderAccounts,
   versions: renderVersions,
   download: renderDownload,
@@ -133,22 +134,19 @@ export function openSkinLibraryHere() {
     navigate('accounts');
     return;
   }
-  openSkinLibrary({
+  setSkinTarget({
     accountId: acc.id,
-    accountName: acc.name,
-    accountType: acc.type,
-    variant: acc.variant || 'classic',
-    currentPath: acc.skinPath || '',
     mode: state.config.skinlibView === '2d' ? '2d' : '3d',
     onApplied: async () => {
       try {
         const d = await W.bootstrap();
         state.accounts = d.accounts;
         state.config = d.config;
-        if (state.page === 'accounts') navigate('accounts');
       } catch {}
     },
   });
+  // 皮肤库现在是独立页面（跟开始页、下载页同级），不再是弹出来的面板
+  navigate('skinlib');
 }
 
 function renderNav() {

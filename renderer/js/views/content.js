@@ -74,21 +74,27 @@ function showDeps(deps, kind, instanceId, onJump, opts = {}) {
       name.style.cssText = 'flex:1;font-size:12.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
       name.textContent = d.title + (d.depth > 1 ? `（${d.depth > 2 ? d.depth + ' 级' : '二级'}前置）` : '');
       if (d.depth > 1) name.style.paddingLeft = '8px';
-      if (d && d.fileName === '') {
+      // 后端（curseforge.depTree）没给这个前置找到适配所选 MC 版本 / 加载器的文件时，fileName 是空串。
+      // 这种行默认不勾、点不动——先算出 missing，再建 check，绝不能反过来先碰 check（那会是 TDZ）。
+      const missing = !!(d && d.fileName === '');
+      if (missing) {
         name.textContent += ' · 没找到适配版本';
         name.style.color = 'rgba(24,25,29,.55)';
-        check.classList.remove('on');
         chosen.delete(d.projectId);
       }
       const check = document.createElement('span');
-      check.className = 'check on';
+      check.className = missing ? 'check' : 'check on';
       check.innerHTML = icon('check');
       row.append(iconBox, name, check);
-      row.style.cursor = 'pointer';
-      row.addEventListener('click', () => {
-        if (chosen.has(d.projectId)) { chosen.delete(d.projectId); check.classList.remove('on'); }
-        else { chosen.add(d.projectId); check.classList.add('on'); }
-      });
+      row.style.cursor = missing ? 'default' : 'pointer';
+      if (missing) {
+        row.title = '这个版本没有适配的文件，先去它的页面手动看看';
+      } else {
+        row.addEventListener('click', () => {
+          if (chosen.has(d.projectId)) { chosen.delete(d.projectId); check.classList.remove('on'); }
+          else { chosen.add(d.projectId); check.classList.add('on'); }
+        });
+      }
       listBox.appendChild(row);
     });
 
@@ -101,6 +107,11 @@ function showDeps(deps, kind, instanceId, onJump, opts = {}) {
     const btnAll = capsule({
       label: deps.some((d) => d.depth > 1) ? '全部装好（含前置的前置）' : '安装勾选的前置', cls: 'sm selected',
       onClick: async () => {
+        if (!chosen.size) {
+          // 全都「没找到适配版本」时别假装装好了：那会让人以为前置齐了，进游戏照样崩
+          toast('这些前置在当前 MC 版本 / 加载器下都没有可用文件，点「去它页面」手动挑一个，或者换个游戏版本再试', 6000);
+          return;
+        }
         btnAll.querySelector('span').textContent = '安装中';
         try {
           if (cf) {

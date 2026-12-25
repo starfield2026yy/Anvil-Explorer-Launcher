@@ -1355,3 +1355,36 @@ html[data-ui="glass"] [data-glass-host] .icon { opacity: .95; }
 }
 #drop-hint .dh-title { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
 #drop-hint .dh-sub { margin-top: 8px; font-size: 12.5px; line-height: 1.6; opacity: 0.9; }
+
+/* 皮肤库页面（不再是弹窗）：顶部一块说明+目标账号，下面铺网格 */
+.skin-page {
+  display: flex; flex-direction: column; gap: 10px;
+  flex: 1; min-height: 0; height: 100%; padding: 14px 16px 16px;
+}
+.skin-page .skin-head {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 16px; border-radius: 18px;
+}
+.skin-h1 { font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+.skin-h2 { font-size: 12.5px; color: rgba(24,25,29,.78); }
+.skin-h3 { font-size: 11.5px; color: rgba(24,25,29,.55); }
+.skin-accs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.skin-acc {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(17,18,20,.14);
+  background: rgba(255,255,255,.55); font: inherit; color: var(--ink);
+}
+.skin-acc .sa-type { font-size: 10.5px; opacity: .55; }
+.skin-acc.on { border-color: rgba(17,18,20,.55); background: rgba(255,255,255,.9); font-weight: 650; }
+.skin-page .skin-tools { display: flex; gap: 8px; margin-top: 4px; }
+.skin-page .skin-grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 2px; }
+
+/* 网格自己也是一块玻璃：皮肤库是页面，卡片不该直接浮在壁纸上 */
+.skin-page .skin-grid {
+  background: rgba(255,255,255,.5);
+  border: 1px solid rgba(255,255,255,.6);
+  border-radius: 18px;
+  padding: 12px 12px 14px;
+  box-shadow: 0 10px 28px rgba(10,12,16,.10);
+}

@@ -1,0 +1,121 @@
+/* 安装 / 卸载向导：同一套玻璃语言，但不依赖启动器的数据目录 */
+html, body.wiz-body { height: 100%; }
+.wiz-body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: #111418; color: var(--ink, #18191d);
+  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  user-select: none;
+}
+.wiz-bg {
+  position: absolute; inset: 0;
+  /* 默认跟启动器内置默认壁纸（bootstrap 里按文件名排序，id 1 = wallpaper1）；
+     重装/升级时 install.js 会用玩家现在的壁纸覆盖 --wiz-wall，两处长得一样 */
+  background-image: var(--wiz-wall, url('/assets/wallpapers/wallpaper1.png'));
+  background-size: cover; background-position: center;
+  filter: saturate(1.05);
+}
+.wiz-tint { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12,14,18,.28), rgba(12,14,18,.5)); }
+
+.wiz-dragbar { position: fixed; top: 0; left: 0; right: 0; height: 34px; -webkit-app-region: drag; z-index: 30; }
+.wiz-win { position: fixed; top: 8px; right: 10px; display: flex; gap: 6px; z-index: 31; }
+.wiz-win .win-btn {
+  width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer;
+  display: grid; place-items: center;
+  background: rgba(255,255,255,.55); color: #2a2c31;
+}
+.wiz-win .win-btn svg { width: 13px; height: 13px; }
+.wiz-win .win-btn.close:hover { background: #e5484d; color: #fff; }
+
+.wiz-stage { position: relative; z-index: 10; height: 100%; box-sizing: border-box; padding: 40px 28px 24px; box-sizing: border-box; display: flex; }
+
+/* 一块玻璃面板放全部内容 */
+.wiz-panel {
+  flex: 1; display: flex; flex-direction: column; gap: 14px;
+  padding: 26px 28px 22px; border-radius: 22px;
+  background: rgba(255,255,255,.62);
+  border: 1px solid rgba(255,255,255,.7);
+  box-shadow: 0 24px 60px rgba(10,12,16,.28), inset 0 1px 0 rgba(255,255,255,.6);
+  backdrop-filter: blur(18px) saturate(1.2);
+  min-height: 0;
+}
+.wiz-brand { display: flex; align-items: center; gap: 12px; }
+.wiz-logo { width: 44px; height: 44px; border-radius: 12px; background: rgba(255,255,255,.7); display: grid; place-items: center; }
+.wiz-logo img { width: 30px; height: 30px; }
+.wiz-name { font-size: 15px; font-weight: 750; letter-spacing: .01em; }
+.wiz-en { font-size: 11.5px; opacity: .55; margin-top: 2px; }
+
+.wiz-title { font-size: 21px; font-weight: 760; margin-top: 6px; }
+.wiz-sub { font-size: 12.5px; line-height: 1.7; color: rgba(24,25,29,.72); }
+.wiz-grow { flex: 1; min-height: 0; overflow-y: auto; }
+
+.wiz-field { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.wiz-label { font-size: 12px; font-weight: 650; color: rgba(24,25,29,.72); }
+.wiz-row { display: flex; gap: 8px; }
+.wiz-input {
+  flex: 1; height: 38px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid rgba(17,18,20,.16); background: rgba(255,255,255,.78);
+  font: inherit; font-size: 12.5px; color: var(--ink, #18191d); user-select: text;
+}
+.wiz-input:focus { outline: none; border-color: rgba(17,18,20,.5); }
+.wiz-hint { font-size: 11px; color: rgba(24,25,29,.55); line-height: 1.6; }
+
+.wiz-checks { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.wiz-check { display: flex; align-items: center; gap: 10px; font-size: 12.5px; cursor: pointer; }
+.wiz-check input { width: 16px; height: 16px; accent-color: #2b2d33; cursor: pointer; }
+.wiz-check .sub { font-size: 11px; opacity: .55; margin-left: 4px; }
+
+.wiz-langs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 4px; }
+.wiz-lang {
+  height: 46px; border-radius: 12px; cursor: pointer; font: inherit; font-size: 12.5px;
+  border: 1px solid rgba(17,18,20,.14); background: rgba(255,255,255,.55); color: var(--ink, #18191d);
+}
+.wiz-lang.on { border-color: rgba(17,18,20,.6); background: rgba(255,255,255,.95); font-weight: 700; }
+
+.wiz-actions { display: flex; gap: 10px; justify-content: flex-end; padding-top: 4px; }
+.wiz-btn {
+  height: 40px; padding: 0 22px; border-radius: 12px; border: 1px solid rgba(17,18,20,.16);
+  background: rgba(255,255,255,.7); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; color: var(--ink, #18191d);
+}
+.wiz-btn:hover { background: rgba(255,255,255,.95); }
+.wiz-btn.primary { background: #22242a; border-color: #22242a; color: #fff; }
+.wiz-btn.primary:hover { background: #303339; }
+.wiz-btn:disabled { opacity: .45; cursor: not-allowed; }
+.wiz-btn.danger { background: #b3382f; border-color: #b3382f; color: #fff; }
+
+.wiz-bar { height: 8px; border-radius: 999px; background: rgba(17,18,20,.12); overflow: hidden; }
+.wiz-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4a4f59, #22242a); transition: width .2s; }
+.wiz-status { display: flex; justify-content: space-between; font-size: 11.5px; color: rgba(24,25,29,.62); }
+
+.wiz-list { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.wiz-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255,255,255,.5); border: 1px solid rgba(17,18,20,.08); font-size: 12.5px;
+}
+.wiz-item .nm { flex: 1; min-width: 0; }
+.wiz-item .sz { font-size: 11px; opacity: .6; font-variant-numeric: tabular-nums; }
+.wiz-item .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(17,18,20,.08); }
+.wiz-item.warn .tag { background: rgba(179,56,47,.12); color: #a3372c; }
+
+.wiz-ok { font-size: 26px; font-weight: 760; }
+.wiz-done-sub { font-size: 12.5px; line-height: 1.75; color: rgba(24,25,29,.7); }
+
+/* 卸载页：必须删的列表 + 单独一条「玩家数据」取舍 */
+.wiz-check-big { align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.5); border: 1px solid rgba(17,18,20,.08); }
+.wiz-check-big input { margin-top: 2px; }
+.wiz-check-big.danger { border-color: rgba(179,56,47,.35); background: rgba(179,56,47,.07); }
+.wiz-data-path { display: block; margin-top: 3px; font-size: 10.5px; color: rgba(24,25,29,.5); word-break: break-all; }
+.wiz-sep { height: 1px; background: rgba(17,18,20,.1); margin: 10px 0 2px; }
+.wiz-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.wiz-langs .wiz-lang.wide { grid-column: 1 / -1; }
+.wiz-label-row { display: flex; align-items: baseline; justify-content: space-between; }
+.wiz-link { font-size: 11px; color: rgba(24,25,29,.5); text-decoration: none; }
+.wiz-link:hover { color: rgba(24,25,29,.8); text-decoration: underline; }
+.wiz-warn { color: #b3382f; min-height: 0; }
+.wiz-location .wiz-input { height: 30px; }
+/* 位置页现在是两个字段，间距要撑开一点，别糊成一团 */
+.wiz-label { margin: 14px 0 6px; }
+.wiz-label-row { margin: 12px 0 6px; }
+.wiz-label-row .wiz-label { margin: 0; }
+.wiz-row .wiz-input { height: 32px; }
+.wiz-warn { margin-top: 2px; }
+.wiz-checks { margin-top: 12px; }

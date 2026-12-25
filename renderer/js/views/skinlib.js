@@ -1,11 +1,12 @@
-// 皮肤库：把换过的皮肤都收在一个抽屉里，看的是「渲染出来的样子」而不是贴图册。
+// 皮肤库（页面）：把换过的皮肤都收在一页里，看的是「渲染出来的样子」而不是贴图册。
+// 库跟这台电脑走，所有账号共用；点一张是「换到某个账号」上，所以页面顶部有个目标账号选择。
 //
 // 缩略图是 2D 纸娃娃：直接把皮肤正面的头/身/臂/腿（含第二层）按像素画到 canvas，
 // 效果跟 3D 模型正面一致（正面本来就是平的），但一张卡片一个 canvas 也不需要 WebGL，
 // 几十张一起摆也不会把显卡上下文吃光。
 //
 // 存档规则：文件名就是身份。同名文件再加一次不会多存一份，直接跳过。
-import { el, capsule, iconButton, toast, modal, emptyState } from '../ui.js';
+import { el, capsule, toast, modal, emptyState, panel } from '../ui.js';
 import { SkinViewer } from '../skin.js';
 
 const W = window.ael;
@@ -125,7 +126,8 @@ function detectSlim(image) {
   return true;
 }
 
-/* ---------------- 抽屉本体 ---------------- */
+
+/* ---------------- 页面本体 ---------------- */
 
 /** 读一张皮肤的尺寸，判断是不是合法的皮肤图 */
 function loadImage(url) {
@@ -137,50 +139,72 @@ function loadImage(url) {
   });
 }
 
-export async function openSkinLibrary({ accountId, accountName = '', accountType = '', variant = 'classic', currentPath = '', mode = '3d', onApplied = null } = {}) {
-  const root = document.getElementById('modal-root');
-  if (!root) return;
+// 这次要点「换到」哪个账号上。页面本身不持有账号，只有这个指针，
+// 所以「离线账号换皮肤却上传到微软账号」这种串号在结构上就不可能发生——
+// 每次应用前都拿 target.accountId 去主进程核一遍。
+let target = null;
 
-  root.classList.add('on');
-  const wrap = el(`<div class="modal skin-modal">
-    <h3>皮肤库</h3>
-    <p class="skin-sub skin-target"></p>
-    <p class="skin-sub">换过的皮肤都在这儿。${mode === '2d' ? '看的是渲染出来的正面像。' : '按住可以拖着转，松手就停在当前角度。'}点一个就能换到上面写的那个账号上；同名文件只会存一份。带「内置」标的是启动器自带的那几张，不是你换过的。</p>
-    <p class="skin-sub skin-scope">这个库是这台电脑上的，所有账号共用一份：换个账号进来，看到的还是这一堆图，挑哪张就换到哪个账号。</p>
-    <div class="skin-tools"></div>
-    <div class="skin-grid"></div>
-    <div class="modal-actions"></div>
-  </div>`);
-  const grid = wrap.querySelector('.skin-grid');
-  const tools = wrap.querySelector('.skin-tools');
-  // 说清楚这张皮肤会换到哪个账号上：账号页、三条杠都能进这里，
-  // 而「当前选中的账号」和「这个实例要用的账号」不一定是同一个
-  if (accountName) {
-    const official = accountType === 'microsoft';
-    wrap.querySelector('.skin-target').textContent =
-      `换到：${accountName}（${official ? '微软正版账号 · 会直接上传到你账号，游戏里也生效' : '离线账号 · 只改本机文件'}）`;
-  } else {
-    wrap.querySelector('.skin-target').remove();
-  }
+/** 由调用方（三条杠 / 账号页）设置目标账号，然后 navigate('skinlib') */
+export function setSkinTarget(t) {
+  target = t || null;
+}
 
-  const viewers = [];
-  const close = (v) => {
-    // 3D 只活在皮肤库打开期间：关掉就把 WebGL 上下文全放掉，不留后台开销
-    for (const view of viewers) { try { view.destroy(); } catch {} }
-    viewers.length = 0;
-    root.classList.remove('on');
-    root.innerHTML = '';
-    return v;
-  };
-  const mask = el('<div class="modal-mask"></div>');
-  mask.addEventListener('click', () => close(null));
+export function getSkinTarget() {
+  return target;
+}
 
-  let list = [];
-  const currentName = String(currentPath || '').replace(/\\/g, '/').split('/').pop();
+export function renderSkinlib() {
+  const box = el('<div class="skin-page"></div>');
+  // 页面是先返回节点、再异步填内容：navigate() 不等 Promise，
+  // 返回 Promise 会把整页挂成空白
+  (async () => {
+    const { state } = await import('../app.js');
+    const accountId = (target && target.accountId) || '';
+    let acc = (state.accounts || []).find((a) => a.id === accountId)
+      || (state.accounts || []).find((a) => a.id === state.config.selectedAccount)
+      || (state.accounts || [])[0];
+    if (!acc) {
+      box.appendChild(emptyState('还没有账号。先去「用户」里建一个，皮肤要换到账号上。'));
+      return;
+    }
+    const mode = (target && target.mode) || (state.config.skinlibView === '2d' ? '2d' : '3d');
+    const viewers = [];
+
+    const head = panel('skin-head');
+    const title = el('<div class="skin-h1">皮肤库</div>');
+    const sub = el('<div class="skin-h2"></div>');
+    const scope = el('<div class="skin-h3">这个库是这台电脑上的，所有账号共用一份：上面换目标账号，挑哪张就换到哪个账号。</div>');
+    const picker = el('<div class="skin-accs"></div>');
+    const tools = el('<div class="skin-tools"></div>');
+    const grid = el('<div class="skin-grid"></div>');
+
+    function paintHead() {
+      const official = acc.type === 'microsoft';
+      sub.textContent = `换到：${acc.name}（${official ? '微软正版账号 · 会直接上传到你账号，游戏里也生效' : '离线账号 · 只改本机文件'}）`;
+      picker.innerHTML = '';
+      for (const a of (state.accounts || [])) {
+        const chip = el(`<button class="skin-acc${a.id === acc.id ? ' on' : ''}"><span class="sa-name">${a.name}</span><span class="sa-type">${a.type === 'microsoft' ? '正版' : '离线'}</span></button>`);
+        chip.addEventListener('click', () => {
+          acc = a;
+          target = { ...(target || {}), accountId: a.id };
+          paintHead();
+          markCurrent();
+        });
+        picker.appendChild(chip);
+      }
+    }
+
+    let list = [];
+    const currentNameOf = () => String(acc.skinPath || '').replace(/\\/g, '/').split('/').pop();
+
+    function markCurrent() {
+      const cur = currentNameOf();
+      for (const c of grid.querySelectorAll('.skin-card')) c.classList.toggle('on', c.dataset.name === cur);
+    }
 
   function card(item) {
     const tag = item.builtin ? '<span class="skin-tag">内置</span>' : '';
-    const b = el(`<button class="skin-card${item.name === currentName ? ' on' : ''}" title="${item.builtin ? `${item.name}（启动器内置）` : item.name}">
+    const b = el(`<button class="skin-card${item.name === currentNameOf() ? ' on' : ''}" data-name="${item.name}" title="${item.builtin ? `${item.name}（启动器内置）` : item.name}">
       <span class="skin-shot">${tag}</span>
       <span class="skin-name">${item.name}</span>
     </button>`);
@@ -191,12 +215,12 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
     let img = null;
     let viewer = null;
     let io = null;
+    const variant = () => acc.variant || 'classic';
     const guessSlim = () => {
-      if (!img) return item.builtin ? false : variant === 'slim';
-      return detectSlim(img) ? true : (item.builtin ? false : variant === 'slim');
+      if (!img) return item.builtin ? false : variant() === 'slim';
+      return detectSlim(img) ? true : (item.builtin ? false : variant() === 'slim');
     };
 
-    // 2D 纸娃娃的 canvas（3D 模式不用它）
     const canvas = document.createElement('canvas');
     canvas.className = 'skin-canvas';
 
@@ -216,7 +240,6 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
       return slim;
     };
 
-    // 3D：进场才建，滚出视野就销毁，保证同时存在的 WebGL 上下文就那么几个
     const stage = el('<div class="skin-stage"></div>');
     const mount3d = async () => {
       if (viewer) return;
@@ -235,7 +258,6 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
       viewer = null;
     };
 
-    // 图先读进来：2D 直接画，3D 拿它判断粗细手臂、顺手校验尺寸
     const ready = loadImage(item.url)
       .then((image) => {
         const w = image.width, h = image.height;
@@ -279,14 +301,13 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
       }
     });
 
-    // 拖动转视角时不要顺手触发「替换皮肤」
     let downX = 0, downY = 0;
     b.addEventListener('pointerdown', (ev) => { downX = ev.clientX; downY = ev.clientY; });
     b.addEventListener('click', async (ev) => {
       if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
       const ok = await modal({
-        title: '替换当前皮肤',
-        text: `要用「${item.name}」替换当前正在使用的皮肤吗？`,
+        title: '替换皮肤',
+        text: `要用「${item.name}」替换 ${acc.name}（${acc.type === 'microsoft' ? '微软正版账号' : '离线账号'}）现在的皮肤吗？`,
         buttons: [
           { label: '取消', value: null, cls: 'sm' },
           { label: '确定', value: true, cls: 'sm selected' },
@@ -294,23 +315,31 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
       });
       if (!ok) return;
       try {
-        // 微软账号必须走正版上传（游戏只认账号上的皮肤），离线账号只改本机文件
         const v = (slim === null ? guessSlim() : slim) ? 'slim' : 'classic';
-        const r = await W.applySkin(accountId, item.path, v);
-        // 兜一层身份核对：万一主进程回的是别的账号，宁可报错也不要把这张图记到错的人身上
-        if (r && r.account && r.account.id && r.account.id !== accountId) {
-          throw new Error('换到了别的账号上，已经中止。关掉皮肤库重新打开再试一次');
+        // 目标账号此刻实时取，不用页面打开时的快照：页面开着的时候换了目标也不该串号
+        const wantId = acc.id;
+        const r = await W.applySkin(wantId, item.path, v);
+        if (r && r.account && r.account.id && r.account.id !== wantId) {
+          throw new Error('换到了别的账号上，已经中止。刷新页面再来一次');
         }
         toast(r && r.uploaded
-          ? `已上传到你账号：「${item.name}」，进游戏也是这个皮肤`
+          ? `已上传到 ${acc.name}，进游戏也是这个皮肤`
           : `已换成「${item.name}」，下次启动生效`);
-        if (onApplied) await onApplied(item);
-        close(true);
+        try {
+          const d = await W.bootstrap();
+          state.accounts = d.accounts;
+          state.config = d.config;
+          const fresh = state.accounts.find((a) => a.id === wantId);
+          if (fresh) acc = fresh;
+        } catch {}
+        paintHead();
+        markCurrent();
+        if (target && target.onApplied) { try { await target.onApplied(item); } catch {} }
       } catch (e) {
         toast(`替换失败：${e && e.message ? e.message : e}`, 5000);
       }
     });
-    // 卡片被整体移除时把观察器和查看器一起收掉
+
     b.destroyCard = () => { try { io && io.disconnect(); } catch {} unmount3d(); };
     return b;
   }
@@ -329,36 +358,45 @@ export async function openSkinLibrary({ accountId, accountName = '', accountType
       grid.appendChild(emptyState('库还是空的。点「新增」从电脑里选一张皮肤图加进来。'));
       return;
     }
-    // 自己加过的排前面，内置的排在后面，一眼能分出「我换过的」和「启动器自带的」
     const ordered = list.slice().sort((a, b) => (Number(!!a.builtin) - Number(!!b.builtin)) || a.name.localeCompare(b.name, 'zh'));
     for (const item of ordered) grid.appendChild(card(item));
   }
 
-  // 新增：从电脑里挑图片加进库（可多选），同名跳过
-  const addBtn = capsule({
-    label: '新增',
-    icon: 'plus',
-    cls: 'sm',
-    onClick: async () => {
-      try {
-        const r = await W.skinlibAdd();
-        if (!r) return;
-        if (r.added && r.added.length) toast(`已加入 ${r.added.length} 张皮肤`);
-        if (r.skipped && r.skipped.length) toast(`同名已存在，跳过 ${r.skipped.length} 张`, 2800);
-        if (r.invalid && r.invalid.length) toast(`${r.invalid.length} 张不是 64 的倍数，没加进来`, 3200);
-        if (!r.added?.length && !r.skipped?.length && !r.invalid?.length) return;
-        await reload();
-      } catch (e) {
-        toast(`导入失败：${e && e.message ? e.message : e}`);
-      }
-    },
+  // 页面被换掉时把 WebGL 上下文收掉（切到别的页不该留着十几个 canvas 在后台）
+  const observer = new MutationObserver(() => {
+    if (!document.body.contains(grid)) {
+      for (const v of viewers) { try { v.destroy(); } catch {} }
+      viewers.length = 0;
+      observer.disconnect();
+    }
   });
+  observer.observe(document.getElementById('stage') || document.body, { childList: true });
 
-  tools.append(addBtn);
-  wrap.querySelector('.modal-actions').appendChild(capsule({ label: '关闭', cls: 'sm', onClick: () => close(null) }));
-  root.innerHTML = '';
-  root.appendChild(mask);
-  root.appendChild(wrap);
-  await reload();
-  return null;
+
+    head.append(title, sub, scope, picker, tools);
+    box.append(head, grid);
+
+    tools.append(capsule({
+      label: '新增',
+      icon: 'plus',
+      cls: 'sm',
+      onClick: async () => {
+        try {
+          const r = await W.skinlibAdd();
+          if (!r) return;
+          if (r.added && r.added.length) toast(`已加入 ${r.added.length} 张皮肤`);
+          if (r.skipped && r.skipped.length) toast(`同名已存在，跳过 ${r.skipped.length} 张`, 2800);
+          if (r.invalid && r.invalid.length) toast(`${r.invalid.length} 张不是 64 的倍数，没加进来`, 3200);
+          if (!r.added?.length && !r.skipped?.length && !r.invalid?.length) return;
+          await reload();
+        } catch (e) {
+          toast(`导入失败：${e && e.message ? e.message : e}`);
+        }
+      },
+    }));
+
+    paintHead();
+    await reload();
+  })();
+  return box;
 }
