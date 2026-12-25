@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 
 const APP_EXE = 'Anvil Explorer Launcher.exe';
 const REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AnvilExplorerLauncher';
@@ -52,10 +52,31 @@ function defaultTarget() {
   return path.join(base, 'Programs', 'Anvil Explorer Launcher');
 }
 
+function expandEnv(p) {
+  return String(p).replace(/%([^%]+)%/g, (m, k) => (process.env[k] || m));
+}
+
+/** 系统真正的「桌面」/「开始菜单程序」目录。
+ *  不能直接拼 %USERPROFILE%\Desktop：开了 OneDrive 备份的机器，桌面实际在
+ *  %USERPROFILE%\OneDrive\Desktop，快捷方式会写到一个玩家根本看不到的旧目录里。 */
+function shellFolder(name) {
+  if (!isWin()) return '';
+  try {
+    const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders', '/v', name], { windowsHide: true, encoding: 'utf8' });
+    const m = out.match(/REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m);
+    if (m && m[1]) return expandEnv(m[1].trim());
+  } catch {}
+  return '';
+}
+
 function desktopPath() {
+  const p = shellFolder('Desktop');
+  if (p) return p;
   try { return path.join(os.homedir(), 'Desktop'); } catch { return ''; }
 }
 function startMenuPath() {
+  const p = shellFolder('Programs');
+  if (p) return p;
   const base = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   return path.join(base, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
 }
@@ -123,7 +144,7 @@ async function makeShortcut(lnk, targetExe) {
   ].join('; ');
   try { fs.mkdirSync(path.dirname(lnk), { recursive: true }); } catch {}
   const r = await runPS(script);
-  return r.ok && exists(lnk);
+  return { ok: !!r.ok && exists(lnk), lnk, err: r.ok ? '' : r.err };
 }
 
 function removeShortcut(lnk) { if (isWin() && lnk) rmrf(lnk); }
@@ -270,14 +291,15 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
   }
 
   onProgress(0.86, '创建快捷方式');
-  if (desktopShortcut) await makeShortcut(path.join(desktopPath(), 'Anvil Explorer Launcher.lnk'), targetExe);
-  if (startMenuShortcut) await makeShortcut(path.join(startMenuPath(), 'Anvil Explorer Launcher.lnk'), targetExe);
+  const shortcuts = { desktop: null, startmenu: null };
+  if (desktopShortcut) shortcuts.desktop = await makeShortcut(path.join(desktopPath(), 'Anvil Explorer Launcher.lnk'), targetExe);
+  if (startMenuShortcut) shortcuts.startmenu = await makeShortcut(path.join(startMenuPath(), 'Anvil Explorer Launcher.lnk'), targetExe);
 
   onProgress(0.94, '写入卸载信息');
   await writeRegistry(targetExe, version);
 
   onProgress(1, '安装完成');
-  return { target: dst, exe: targetExe, dataRoot, adopted };
+  return { target: dst, exe: targetExe, dataRoot, adopted, shortcuts };
 }
 
 /* ---------------- 卸载 ---------------- */
@@ -309,11 +331,20 @@ async function uninstall({ deleteData = false }, onProgress = () => {}) {
     i++;
   }
   onProgress(0.85, '收尾');
+  // 早先版本把快捷方式写在我们自己拼的 %USERPROFILE%\Desktop 上，OneDrive 重定向的机器会留个看不见的残骸
+  try {
+    const legacy = [
+      path.join(os.homedir(), 'Desktop', 'Anvil Explorer Launcher.lnk'),
+      path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Anvil Explorer Launcher.lnk'),
+    ];
+    for (const f of legacy) if (exists(f)) rmrf(f);
+  } catch {}
   try { fs.rmSync(markHome(), { force: true }); } catch {}
   // 程序目录不能在自己还在跑的时候删：交给一个临时批处理，等进程退出后再删
   const dir = plan.dir;
   if (isWin()) {
-    const bat = path.join(os.tmpdir(), `ael-uninstall-${Date.now()}.cmd`);
+    const stamp = Date.now();
+    const bat = path.join(os.tmpdir(), `ael-uninstall-${stamp}.cmd`);
     // 不要用 tasklist 判断「进程还在不在」：镜像名带空格、tasklist 只显示 25 个字符，
     // find 匹配极不稳定——实测会一直判成「还在跑」，卡死在循环里，rmdir 根本执行不到，
     // 程序目录一个文件都不少，%TEMP% 里那个 cmd 永远挂着。
@@ -329,12 +360,20 @@ async function uninstall({ deleteData = false }, onProgress = () => {}) {
       '  ping -n 2 127.0.0.1 >nul',
       ')',
       ':done',
+      `del /f /q "${path.join(os.tmpdir(), `ael-uninstall-${stamp}.vbs`)}" 2>nul`,
       'del /f /q "%~f0" 2>nul',
     ].join('\r\n');
+    // 用 wscript 以「完全隐藏」的窗口状态去跑这个批处理：
+    // 直接 spawn cmd.exe 就算 windowsHide 也会闪一个黑底控制台，卸载时很难看。
+    const vbs = path.join(os.tmpdir(), `ael-uninstall-${stamp}.vbs`);
+    const vbsText = `CreateObject("WScript.Shell").Run "cmd /c ""${bat}""", 0, False\r\n`;
     try {
       fs.writeFileSync(bat, lines, 'utf8');
-      spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    } catch {}
+      fs.writeFileSync(vbs, vbsText, 'utf8');
+      spawn('wscript.exe', [vbs], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    } catch {
+      try { spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
+    }
   }
   onProgress(1, '卸载完成');
   return { removed: steps.map((s) => s.key), keptData: !deleteData && exists(plan.dataRoot) };

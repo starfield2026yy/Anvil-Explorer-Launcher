@@ -27,6 +27,7 @@ const T = {
     iApp: '程序本体（含内置 Java 运行时）', iDesk: '桌面快捷方式', iMenu: '开始菜单快捷方式', iReg: '控制面板里的卸载项（注册表）', iCrash: '崩溃报告（Crashpad）', next: '下一步', back: '上一步', browse: '浏览…',
     locTitle: '装到哪台电脑的哪个位置', locLabel: '程序目录', locHint: '需要约 {need}，这个磁盘还剩 {free}',
     dataLabel: '数据目录（存档 / 实例 / 皮肤库 / 配置）', dataHint: '默认放这里，卸载时默认保留；想跟程序一起搬到别的盘可以改', dataReset: '用默认位置', dataInInstall: '放在程序目录里了：卸载删程序时这份数据会一起没。',
+    scDesktopFail: '桌面快捷方式没建成（可能被安全软件拦了），可以直接去安装目录双击启动。', scMenuFail: '开始菜单快捷方式没建成。',
     optDesktop: '创建桌面快捷方式', optMenu: '创建开始菜单快捷方式', optLaunch: '安装完成后立即启动',
     langTitle: '先选一个语言', langHint: '下面这些字会跟着变；装好之后也能在「设置」里改',
     installing: '正在安装', doneTitle: '安装完成', doneSub: '装到了 {dir}\n双击桌面图标就能开始。玩家数据放在 {data}，以后卸载默认会保留。',
@@ -45,6 +46,7 @@ const T = {
     iApp: '程式本體（含內建 Java 執行環境）', iDesk: '桌面捷徑', iMenu: '開始功能表捷徑', iReg: '控制台裡的卸載項目（登錄檔）', iCrash: '當機報告（Crashpad）', next: '下一步', back: '上一步', browse: '瀏覽…',
     locTitle: '要裝到哪個位置', locLabel: '程式目錄', locHint: '需要約 {need}，這個磁碟還剩 {free}',
     dataLabel: '資料目錄（存檔 / 實例 / 皮膚庫 / 設定）', dataHint: '預設放這裡，卸載時預設保留；想跟程式一起搬到別的磁碟可以改', dataReset: '用預設位置', dataInInstall: '放在程式目錄裡了：卸載刪程式時這份資料會一起消失。',
+    scDesktopFail: '桌面捷徑沒建成（可能被安全軟體攔了），可以直接到安裝目錄雙擊啟動。', scMenuFail: '開始功能表捷徑沒建成。',
     optDesktop: '建立桌面捷徑', optMenu: '建立開始功能表捷徑', optLaunch: '安裝完成後立即啟動',
     langTitle: '先選一個語言', langHint: '下面這些字會跟著變；裝好之後也能在「設定」裡改',
     installing: '正在安裝', doneTitle: '安裝完成', doneSub: '裝到了 {dir}\n雙擊桌面圖示就能開始。玩家資料放在 {data}，之後卸載預設會保留。',
@@ -63,6 +65,7 @@ const T = {
     iApp: 'Program files (including the bundled Java runtime)', iDesk: 'Desktop shortcut', iMenu: 'Start menu shortcut', iReg: 'Control Panel uninstall entry (registry)', iCrash: 'Crash reports (Crashpad)', next: 'Next', back: 'Back', browse: 'Browse…',
     locTitle: 'Where should it go?', locLabel: 'Program folder', locHint: 'Needs about {need}, this drive has {free} free',
     dataLabel: 'Data folder (saves / instances / skins / config)', dataHint: 'Kept by default when uninstalling. Change it to keep your world on another drive.', dataReset: 'Use default', dataInInstall: 'This is inside the program folder — uninstalling will wipe it too.',
+    scDesktopFail: 'The desktop shortcut could not be created (maybe blocked by security software). Start it from the install folder.', scMenuFail: 'The Start menu shortcut could not be created.',
     optDesktop: 'Create a desktop shortcut', optMenu: 'Create a Start menu shortcut', optLaunch: 'Launch when finished',
     langTitle: 'Choose your language', langHint: 'This screen follows it; you can change it later in Settings',
     installing: 'Installing', doneTitle: 'All set', doneSub: 'Installed to {dir}\nDouble-click the desktop icon to play. Your data lives in {data} and is kept by default when uninstalling.',
@@ -81,6 +84,7 @@ const T = {
     iApp: 'プログラム本体（同梱の Java を含む）', iDesk: 'デスクトップのショートカット', iMenu: 'スタートメニューのショートカット', iReg: 'コントロールパネルの登録項目（レジストリ）', iCrash: 'クラッシュレポート（Crashpad）', next: '次へ', back: '戻る', browse: '参照…',
     locTitle: 'インストール先', locLabel: 'プログラムの場所', locHint: '約 {need} 必要、このドライブの空き {free}',
     dataLabel: 'データの場所（セーブ / インスタンス / スキン / 設定）', dataHint: 'アンインストール時は既定で残します。別ドライブに置きたい場合は変更できます。', dataReset: '既定の場所', dataInInstall: 'プログラム内に置かれています。アンインストール時に一緒に削除されます。',
+    scDesktopFail: 'デスクトップのショートカットを作成できませんでした（セキュリティソフトに止められた可能性）。インストール先から直接起動できます。', scMenuFail: 'スタートメニューのショートカットを作成できませんでした。',
     optDesktop: 'デスクトップにショートカットを作成', optMenu: 'スタートメニューに作成', optLaunch: '完了後に起動する',
     langTitle: '言語を選んでください', langHint: 'この画面も切り替わります。後から設定で変更できます',
     installing: 'インストール中', doneTitle: 'インストール完了', doneSub: '{dir} にインストールしました\nデスクトップのアイコンから起動できます。データは {data} に保存され、アンインストール時も既定で残します。',
@@ -99,6 +103,7 @@ const T = {
     iApp: '프로그램 본체 (내장 Java 포함)', iDesk: '바탕 화면 바로 가기', iMenu: '시작 메뉴 바로 가기', iReg: '제어판 제거 항목 (레지스트리)', iCrash: '충돌 보고서 (Crashpad)', next: '다음', back: '이전', browse: '찾아보기…',
     locTitle: '설치 위치', locLabel: '프로그램 폴더', locHint: '약 {need} 필요, 이 드라이브 여유 {free}',
     dataLabel: '데이터 폴더 (세이브 / 인스턴스 / 스킨 / 설정)', dataHint: '제거할 때 기본으로 유지됩니다. 다른 드라이브로 옮기려면 변경하세요.', dataReset: '기본 위치', dataInInstall: '프로그램 폴더 안에 있습니다. 제거 시 함께 삭제됩니다.',
+    scDesktopFail: '바탕 화면 바로 가기를 만들지 못했습니다(보안 프로그램이 막았을 수 있음). 설치 폴더에서 직접 실행하세요.', scMenuFail: '시작 메뉴 바로 가기를 만들지 못했습니다.',
     optDesktop: '바탕 화면 바로 가기 만들기', optMenu: '시작 메뉴 바로 가기 만들기', optLaunch: '설치 후 바로 실행',
     langTitle: '언어를 선택하세요', langHint: '이 화면도 함께 바뀝니다. 나중에 설정에서 변경할 수 있습니다',
     installing: '설치 중', doneTitle: '설치 완료', doneSub: '{dir} 에 설치했습니다\n바탕 화면 아이콘으로 실행하세요. 데이터는 {data} 에 저장되며 제거할 때 기본으로 유지됩니다.',
@@ -117,6 +122,7 @@ const T = {
     iApp: 'Archivos del programa (incluye Java)', iDesk: 'Acceso directo del escritorio', iMenu: 'Acceso del menú Inicio', iReg: 'Entrada del Panel de control (registro)', iCrash: 'Informes de fallos (Crashpad)', next: 'Siguiente', back: 'Atrás', browse: 'Examinar…',
     locTitle: '¿Dónde lo instalamos?', locLabel: 'Carpeta del programa', locHint: 'Necesita unos {need}, quedan {free} libres',
     dataLabel: 'Carpeta de datos (partidas / instancias / skins / config)', dataHint: 'Se conserva al desinstalar. Cámbiala para tener el mundo en otro disco.', dataReset: 'Usar la predeterminada', dataInInstall: 'Está dentro de la carpeta del programa: se borrará al desinstalar.',
+    scDesktopFail: 'No se pudo crear el acceso directo del escritorio (quizá lo bloqueó el antivirus). Abre el programa desde la carpeta de instalación.', scMenuFail: 'No se pudo crear el acceso del menú Inicio.',
     optDesktop: 'Crear acceso directo en el escritorio', optMenu: 'Crear acceso en el menú Inicio', optLaunch: 'Abrir al terminar',
     langTitle: 'Elige tu idioma', langHint: 'Esta pantalla también cambia. Puedes cambiarlo en Ajustes',
     installing: 'Instalando', doneTitle: 'Listo', doneSub: 'Instalado en {dir}\nAbre el icono del escritorio para jugar. Tus datos están en {data} y se conservan al desinstalar.',
@@ -135,6 +141,7 @@ const T = {
     iApp: 'Файлы программы (включая Java)', iDesk: 'Ярлык на рабочем столе', iMenu: 'Ярлык в меню «Пуск»', iReg: 'Запись в панели управления (реестр)', iCrash: 'Отчёты о сбоях (Crashpad)', next: 'Далее', back: 'Назад', browse: 'Обзор…',
     locTitle: 'Куда установить', locLabel: 'Папка программы', locHint: 'Нужно около {need}, свободно {free}',
     dataLabel: 'Папка данных (сохранения / сборки / скины / настройки)', dataHint: 'При удалении сохраняется. Можно перенести на другой диск.', dataReset: 'По умолчанию', dataInInstall: 'Лежит внутри папки программы — удалится вместе с ней.',
+    scDesktopFail: 'Не удалось создать ярлык на рабочем столе (возможно, блокирует антивирус). Запускайте из папки установки.', scMenuFail: 'Не удалось создать ярлык в меню «Пуск».',
     optDesktop: 'Создать ярлык на рабочем столе', optMenu: 'Создать ярлык в меню «Пуск»', optLaunch: 'Запустить после установки',
     langTitle: 'Выберите язык', langHint: 'Этот экран тоже переключится. Позже можно поменять в настройках',
     installing: 'Установка', doneTitle: 'Готово', doneSub: 'Установлено в {dir}\nЗапускайте с ярлыка на рабочем столе. Данные лежат в {data} и сохраняются при удалении.',
@@ -153,6 +160,7 @@ const T = {
     iApp: 'Fichiers du programme (Java inclus)', iDesk: 'Raccourci du Bureau', iMenu: 'Raccourci du menu Démarrer', iReg: 'Entrée du Panneau de configuration (registre)', iCrash: 'Rapports de plantage (Crashpad)', next: 'Suivant', back: 'Retour', browse: 'Parcourir…',
     locTitle: "Où l'installer ?", locLabel: "Dossier du programme", locHint: 'Environ {need} requis, {free} libres',
     dataLabel: 'Dossier des données (sauvegardes / instances / skins / config)', dataHint: 'Conservé à la désinstallation. Changez-le pour mettre votre monde sur un autre disque.', dataReset: 'Emplacement par défaut', dataInInstall: 'Il est dans le dossier du programme : il sera supprimé avec lui.',
+    scDesktopFail: 'Le raccourci du Bureau n a pas pu être créé (antivirus ?). Lancez le programme depuis le dossier d installation.', scMenuFail: 'Le raccourci du menu Démarrer n a pas pu être créé.',
     optDesktop: 'Créer un raccourci sur le Bureau', optMenu: 'Créer un raccourci dans le menu Démarrer', optLaunch: 'Lancer à la fin',
     langTitle: 'Choisissez votre langue', langHint: 'Cet écran suit aussi. Modifiable plus tard dans les réglages',
     installing: 'Installation', doneTitle: 'Terminé', doneSub: 'Installé dans {dir}\nDouble-cliquez sur l’icône du Bureau. Vos données sont dans {data} et conservées à la désinstallation.',
@@ -387,10 +395,23 @@ async function doInstall() {
     });
     info.installed = out;
     screenDone(out);
+    // 勾了「安装完成后立即启动」就该自己起来，不能只多一个按钮让人再点一次
+    if (opts.launchAfter && out && out.exe) {
+      setTimeout(() => { try { W.launch(out.exe); } catch {} }, 600);
+    }
   } catch (e) {
     screenError(e && e.message ? e.message : String(e));
   }
   if (off) off();
+}
+
+function shortcutWarn(out) {
+  const sc = out && out.shortcuts;
+  if (!sc) return '';
+  const bad = [];
+  if (sc.desktop && sc.desktop.ok === false) bad.push(t('scDesktopFail'));
+  if (sc.startmenu && sc.startmenu.ok === false) bad.push(t('scMenuFail'));
+  return bad.length ? el(`<div class="wiz-hint wiz-warn">${bad.join(' ')}</div>`) : '';
 }
 
 function screenDone(out) {
@@ -409,6 +430,7 @@ function screenDone(out) {
     el(`<div class="wiz-ok">${t('doneTitle')}</div>`),
     el(`<div class="wiz-done-sub">${t('doneSub', { dir, data }).replace(/\n/g, '<br>')}</div>`),
     out && out.adopted ? el(`<div class="wiz-hint">${t('adoptedSub', { data })}</div>`) : '',
+    shortcutWarn(out),
     el('<div class="wiz-grow"></div>'),
     acts,
   ]);

@@ -5,7 +5,20 @@
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
 三段各管一件事：**主** = 不兼容（配置/数据结构改到旧版读不了），**次** = 新功能，**修订** = 修 bug。所以这一轮加了「拖进窗口导入整合包」这种新东西，就进位到 `1.10.0`（构建 86），紧跟的兜底修复是 `1.10.1`（构建 87）——之前把新功能塞进 `1.9.x` 是错的。
-当前：**v1.13.4 · 构建 95**。
+当前：**v1.13.7 · 构建 97**。
+
+## v97 · 装完拉起的那一次，落在哪一页由安装决定
+- **继承来的便携环境变量**：从安装向导里拉起启动器时，子进程会继承 `PORTABLE_EXECUTABLE_FILE` / `PORTABLE_EXECUTABLE_DIR`（那是 Setup 包自己的）。装好的启动器读到它们会以为自己仍是便携版：`appBaseDir()` 指到 Setup 包所在的目录，`isSetupExe` 甚至会因为文件名带 Setup 而再进一次安装向导。现在拉起时显式删掉这三个变量（含 `ELECTRON_RUN_AS_NODE`），`appBaseDir()` 里也加了判断——只要 `install.json` 在，就一律用 exe 自己所在目录。
+- **首屏页面**：拉起时带上 `--from-setup`，主窗口 URL 固定 `index.html?page=start`，不再受任何历史路由影响。之前没有版本时点「启动」会跳去下载页，那是给老玩家的引导，不该是刚装完第一眼的落点。
+- 验证：`node --check` 通过；真实启动落点需要在 Windows 11 上验一次。
+
+## v96 · 装完不启动、桌面没快捷方式；卸载闪黑窗
+- **快捷方式写进了看不见的地方**：原来直接拼 `%USERPROFILE%\Desktop`。开了 OneDrive 备份桌面的机器，真桌面在 `%USERPROFILE%\OneDrive\Desktop`，快捷方式写进旧目录，玩家桌面上什么都没有。改成读注册表 `Explorer\User Shell Folders` 的 `Desktop` / `Programs`（`REG_EXPAND_SZ` 里的 `%VAR%` 会展开），并把每条快捷方式的真实结果回传界面——没建成就在完成页红字说明，不再假装成功。
+- **勾了「安装完成后立即启动」却没启动**：向导之前只是多显示一个「现在就启动」按钮，从不自己拉起。现在安装完成 600ms 后自动启动（按钮仍在，可手动点）。`setup:launch` 也做了兜底：exe 不存在或 spawn 抛错就退回 `shell.openPath`，向导 900ms 后再退出，给新进程留出建窗口的时间。
+- **卸载闪黑底控制台**：删除靠一个临时批处理，之前用 `cmd.exe` 直接跑，就算 `windowsHide` 也会闪一下黑窗。改成写一个 `.vbs`，用 `wscript.exe` 以窗口状态 `0`（完全隐藏）去 `Run "cmd /c ..."`，批处理与 vbs 用完自删；`wscript` 不可用时才退回原来的 `cmd.exe`。
+- 卸载顺便清理旧版留下的残骸：`%USERPROFILE%\Desktop` 和 `%APPDATA%\...\Start Menu\Programs` 下那两个 `.lnk`（OneDrive 机上原本删不到的那份）。
+- 八语言补了快捷方式失败的两句提示。
+- 验证：完成页（mock 返回 `desktop.ok = false`）截到红字提示；`node --check` 全过。真实快捷方式与启动行为需要在 Windows 11 上验。
 
 ## v95 · 卸载删不掉程序目录：自删批处理卡死在 tasklist 循环
 - 现象（在 Windows 11 上测试 `--uninstall --quiet`）：exe 2 秒退出、退出码 0，注册表/快捷方式/标记全清、数据也保住了，但**安装目录一个文件都没少**，`%TEMP%` 里那个 `ael-uninstall-*.cmd` 的 cmd.exe 一直挂着。

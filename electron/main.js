@@ -71,6 +71,9 @@ function legacyRoot() { return app.getPath('userData'); }
 
 /** 软件本体所在目录：便携版必须用 PORTABLE_EXECUTABLE_DIR，否则 exe 在 %TEMP% 里会被清掉 */
 function appBaseDir() {
+  // 安装版：exe 就在安装目录里，别信从父进程继承来的 PORTABLE_EXECUTABLE_DIR
+  // （从安装向导里拉起启动器时会带过来，会让程序以为自己在 %TEMP% 里）
+  try { if (setupWizard.installedInfo && setupWizard.installedInfo()) return path.dirname(app.getPath('exe')); } catch {}
   if (process.env.PORTABLE_EXECUTABLE_DIR) return process.env.PORTABLE_EXECUTABLE_DIR;
   try { return path.dirname(app.getPath('exe')); } catch { return process.cwd(); }
 }
@@ -2203,7 +2206,9 @@ function createWindow(port) {
     },
   });
 
-  win.loadURL(`http://127.0.0.1:${port}/index.html`);
+  // 从安装向导里拉起来的这一次，明确落在「开始」页，不要受任何历史路由影响
+  const fromSetup = process.argv.includes('--from-setup');
+  win.loadURL(`http://127.0.0.1:${port}/index.html${fromSetup ? '?page=start' : ''}`);
   win.once('ready-to-show', () => win.show());
 
   let saveTimer = null;
@@ -2300,9 +2305,22 @@ function registerInstallerIpc() {
 
   ipcMain.handle('setup:launch', async (e, exe) => {
     const target = exe || process.execPath;
-    try { spawn(target, [], { detached: true, stdio: 'ignore', cwd: path.dirname(target) }).unref(); } catch {}
-    setTimeout(() => app.quit(), 400);
-    return true;
+    let started = false;
+    try {
+      if (fs.existsSync(target)) {
+        // 继承来的 PORTABLE_* 会让装好的启动器以为自己是便携版（甚至再进一次安装向导）
+        const env = { ...process.env };
+        for (const k of ['PORTABLE_EXECUTABLE_FILE', 'PORTABLE_EXECUTABLE_DIR', 'ELECTRON_RUN_AS_NODE']) delete env[k];
+        const child = spawn(target, ['--from-setup'], { detached: true, stdio: 'ignore', cwd: path.dirname(target), env });
+        child.unref();
+        started = true;
+      }
+    } catch {}
+    // spawn 失败（权限、路径、被杀软拦）就退回系统打开，至少别让「装完立即启动」什么都没发生
+    if (!started) { try { await shell.openPath(target); started = true; } catch {} }
+    // 给新进程一点时间把窗口建起来，再收掉向导
+    setTimeout(() => { try { app.exit(0); } catch { process.exit(0); } }, 900);
+    return started;
   });
 
   ipcMain.handle('unsetup:info', () => {
