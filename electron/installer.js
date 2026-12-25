@@ -314,16 +314,21 @@ async function uninstall({ deleteData = false }, onProgress = () => {}) {
   const dir = plan.dir;
   if (isWin()) {
     const bat = path.join(os.tmpdir(), `ael-uninstall-${Date.now()}.cmd`);
+    // 不要用 tasklist 判断「进程还在不在」：镜像名带空格、tasklist 只显示 25 个字符，
+    // find 匹配极不稳定——实测会一直判成「还在跑」，卡死在循环里，rmdir 根本执行不到，
+    // 程序目录一个文件都不少，%TEMP% 里那个 cmd 永远挂着。
+    // 改成直接死磕：删不掉就等一下再删，最多 90 次（约 3 分钟），删掉就收工。
+    // 间隙用 ping 而不是 timeout：stdio 被忽略时 timeout 会直接报错返回，等于没等。
     const lines = [
       '@echo off',
       'setlocal',
-      ':wait',
-      `tasklist /fi "imagename eq ${path.basename(process.execPath)}" 2>nul | find /i "${path.basename(process.execPath)}" >nul`,
-      'if not errorlevel 1 (',
-      '  timeout /t 1 /nobreak >nul',
-      '  goto wait',
+      ':kill',
+      'for /l %%i in (1,1,90) do (',
+      `  rmdir /s /q "${dir}" 2>nul`,
+      `  if not exist "${dir}" goto done`,
+      '  ping -n 2 127.0.0.1 >nul',
       ')',
-      `rmdir /s /q "${dir}" 2>nul`,
+      ':done',
       'del /f /q "%~f0" 2>nul',
     ].join('\r\n');
     try {
