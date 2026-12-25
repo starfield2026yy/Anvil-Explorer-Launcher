@@ -1,7 +1,7 @@
 // 内容市场：模组 / 资源包 / 光影（数据来自 Modrinth）
 import { state, refresh, navigate } from '../app.js';
 import { acquireImport, releaseImport } from '../importpack.js';
-import { capsule, icon, toast, emptyState, loadingState, iconButton, panel, pickList, ensureJavaPrompt, taskFloat } from '../ui.js';
+import { capsule, icon, toast, emptyState, loadingState, iconButton, panel, pickList, ensureJavaPrompt, taskFloat, isCancel } from '../ui.js';
 
 const W = window.ael;
 
@@ -533,7 +533,7 @@ export function renderContent(kind, ctx) {
             toast(`已安装 ${v.fileName || v.versionNumber}`);
             btn.querySelector('span').textContent = '已安装';
           } catch (e) {
-            toast('下载失败：' + (e.message || e));
+            toast(isCancel(e) ? '已取消' : '下载失败：' + (e.message || e));
             btn.classList.remove('selected');
             btn.querySelector('span').textContent = '下载';
           }

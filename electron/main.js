@@ -3,6 +3,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage, safeStorage } =
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const os = require('os');
+const { spawn } = require('child_process');
 const crypto = require('crypto');
 
 const Store = require('./core/store');
@@ -39,13 +41,27 @@ const ASSETS = path.join(ROOT, 'assets');
 const RENDERER = path.join(ROOT, 'renderer');
 
 /* ---------------- 运行时目录重定向 ----------------
- * Electron 默认把 Cache / GPUCache / Session Storage / Local Storage / Crashpad 全塞进
- * %APPDATA%\Anvil Explorer Launcher。数据目录明明选在 D 盘，打开一看 C 盘还是长出一大片，
- * 玩家会直接判定「安装时选的位置根本没生效」。
- * 所以在 ready 之前就把 userData 钉到数据目录下的 runtime\ 里，一个文件都不留给 C 盘。
- * （%APPDATA%\Anvil Explorer Launcher\installed.json 这个标记要留着，卸载时靠它找数据。） */
+ * Electron 默认把 Cache / Code Cache / GPUCache / Dawn*Cache / Session Storage /
+ * Local Storage / Crashpad 全塞进 %APPDATA%\Anvil Explorer Launcher。
+ * 数据目录明明选在别的盘，C 盘还是长出一大片，玩家会直接判定「选的位置根本没生效」。
+ *
+ * 两条路分开处理：
+ *   · 正常启动：userData 钉在数据目录下的 runtime\，一个文件都不留给 C 盘；
+ *   · 安装/卸载向导：现在还不该碰任何数据目录（装都没装完），扔到系统临时目录里，
+ *     窗口一关就删。绝不能像上一版那样在安装包旁边建 AnvilExplorerData。
+ * %APPDATA%\Anvil Explorer Launcher\installed.json 这个标记要留着，卸载时靠它找数据。
+ */
+const WIZ_TMP = path.join(os.tmpdir(), `ael-wizard-${process.pid}`);
+
+/** 拉起装好的启动器前必须洗掉的环境变量：
+ *  继承来的 PORTABLE_* 会让它以为自己是便携版（数据落回安装包文件夹，甚至再进一次向导） */
+function cleanEnvForLaunch() {
+  const env = { ...process.env };
+  for (const k of ['PORTABLE_EXECUTABLE_FILE', 'PORTABLE_EXECUTABLE_DIR', 'ELECTRON_RUN_AS_NODE']) delete env[k];
+  return env;
+}
+
 function earlyBaseDir() {
-  if (process.env.PORTABLE_EXECUTABLE_DIR) return process.env.PORTABLE_EXECUTABLE_DIR;
   try { return path.dirname(process.execPath); } catch { return process.cwd(); }
 }
 
@@ -57,18 +73,51 @@ function earlyDataRoot() {
   return path.join(earlyBaseDir(), 'AnvilExplorerData');
 }
 
+/** 把 Electron 自己的东西挪走；挪不动就算了，但不能因此连主窗口都起不来 */
+function pinRuntime(dir) {
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  app.setPath('userData', dir);
+  try { app.setPath('sessionData', dir); } catch {}
+  try { app.setPath('crashDumps', path.join(dir, 'crashes')); } catch {}
+}
+
+const IS_WIZARD = (() => {
+  try {
+    const argv0 = process.argv.slice(1);
+    if (argv0.some((a) => a === '--setup' || a === '--uninstall')) return true;
+    const portable = process.env.PORTABLE_EXECUTABLE_FILE || '';
+    return /setup/i.test(path.basename(portable));
+  } catch { return false; }
+})();
+
 try {
-  const argv0 = process.argv.slice(1);
-  const wizardOnly = argv0.some((a) => a === '--setup' || a === '--uninstall');
-  if (!wizardOnly) {
-    const runtime = path.join(earlyDataRoot(), 'runtime');
-    fs.mkdirSync(runtime, { recursive: true });
-    app.setPath('userData', runtime);
-    try { app.setPath('sessionData', runtime); } catch {}
-    try { app.setPath('crashDumps', path.join(runtime, 'crashes')); } catch {}
-  }
+  pinRuntime(IS_WIZARD ? WIZ_TMP : path.join(earlyDataRoot(), 'runtime'));
 } catch (e) {
   console.log('[ael] 运行时目录重定向失败：' + (e && e.message ? e.message : e));
+}
+
+/** 旧版本把 Chromium 的缓存摊在了 %APPDATA%\Anvil Explorer Launcher 里。
+ *  现在不用那儿了，顺手清一次，别让玩家自己去删。installed.json 和 data 留着。 */
+const CHROMIUM_JUNK = [
+  'blob_storage', 'Cache', 'Code Cache', 'DawnGraphiteCache', 'DawnWebGPUCache',
+  'Dictionaries', 'GPUCache', 'GrShaderCache', 'GraphiteDawnCache', 'Local Storage',
+  'Network', 'Session Storage', 'Shared Dictionary', 'ShaderCache', 'Crashpad',
+  'crashes', 'logs', 'Local State', 'Preferences', 'Preferences.bak',
+  'SingletonLock', 'SingletonCookie', 'SingletonSocket',
+];
+
+function cleanLegacyChromium() {
+  try {
+    const home = setupWizard.appDataHome();
+    if (path.resolve(home) === path.resolve(app.getPath('userData'))) return;
+    let removed = 0;
+    for (const name of CHROMIUM_JUNK) {
+      const p = path.join(home, name);
+      if (!fs.existsSync(p)) continue;
+      try { fs.rmSync(p, { recursive: true, force: true }); removed++; } catch {}
+    }
+    if (removed) console.log(`[ael] 清掉旧运行时残留 ${removed} 项：${home}`);
+  } catch {}
 }
 
 // 所有 IPC 抛出去的错误统一翻成人话：界面上再也不会直接冒出 HTTP 404 / ENOTFOUND 这种字眼。
@@ -107,10 +156,9 @@ function legacyRoot() { return setupWizard.appDataHome(); }
 
 /** 软件本体所在目录：便携版必须用 PORTABLE_EXECUTABLE_DIR，否则 exe 在 %TEMP% 里会被清掉 */
 function appBaseDir() {
-  // 安装版：exe 就在安装目录里，别信从父进程继承来的 PORTABLE_EXECUTABLE_DIR
-  // （从安装向导里拉起启动器时会带过来，会让程序以为自己在 %TEMP% 里）
-  try { if (setupWizard.installedInfo && setupWizard.installedInfo()) return path.dirname(app.getPath('exe')); } catch {}
-  if (process.env.PORTABLE_EXECUTABLE_DIR) return process.env.PORTABLE_EXECUTABLE_DIR;
+  // 只用 exe 自己的目录。便携版已经不再发行，PORTABLE_EXECUTABLE_DIR 现在只可能
+  // 出现在安装包的自解压过程里（那是向导模式，走不到这条），再信它只会在安装包
+  // 旁边又长出一个 AnvilExplorerData。
   try { return path.dirname(app.getPath('exe')); } catch { return process.cwd(); }
 }
 
@@ -669,9 +717,13 @@ function registerIpc() {
     // 而底下该下的东西照样在下 —— 所以只有一个任务在跑时就把它停掉。
     if (taskAborts.size === 1) {
       const only = taskAborts.values().next().value;
-      if (only) { only.abort(); return true; }
+      if (only) { only.abort(); }
     }
-    return false;
+    // 取消之后这道闸必须立刻放开：有些环节卡在不受 signal 管的地方，
+    // 它的 finally 迟迟不跑，beginInstall 的「正在安装…」就会把后面
+    // 每一次下载都挡住（玩家看到的就是「点什么都被取消」）。
+    installing = null;
+    return true;
   });
 
   // Java 探测要认得启动器自己的运行时目录（内置解压/自动安装都放这儿）
@@ -1696,6 +1748,9 @@ function registerIpc() {
     // 默认位置按版本走：安装版是 %APPDATA%\...\data，便携版才是 exe 旁边的 AnvilExplorerData
     default: defaultRoot(),
     portable: !!(process.env.PORTABLE_EXECUTABLE_DIR && !setupWizard.installedInfo()),
+    // 排查「C 盘还在长文件」用：Electron 自己的运行时目录到底落在哪
+    runtime: app.getPath('userData'),
+    temp: process.env.TEMP || process.env.TMP || '',
   }));
 
   // 一键迁移：把现有 minecraft / cache / java / media / plugins 全部搬到新目录
@@ -2366,6 +2421,41 @@ function registerInstallerIpc() {
     return out;
   });
 
+  // 装完自动启动：玩家看到的是「安装页先没了，然后启动器起来」。
+  // 做法是先把向导窗口藏起来（视觉上就是没了），立刻拉起装好的 exe，
+  // 留 700ms 让它把进程立住，再真正销毁窗口退出。
+  // 不能用「分离的 cmd + ping 等一秒」那套：这个进程退出后，那条 cmd 经常
+  // 还没跑到 start 就没下文了，表现就是「页面关了，但启动器没起来」。
+  ipcMain.handle('setup:launchThenQuit', async (e, exe) => {
+    const target = exe || path.join(setupWizard.defaultTarget(), setupWizard.APP_EXE);
+    try { if (installerWin && !installerWin.isDestroyed()) installerWin.hide(); } catch {}
+    let started = false;
+    try {
+      if (fs.existsSync(target)) {
+        // 老版本装出来的 exe 名字里还带 Setup，直接 spawn 它会被「文件名含 Setup =
+        // 进安装向导」的判定抓走；这种情况交给系统 ShellExecute，等于玩家自己双击。
+        if (/setup/i.test(path.basename(target))) {
+          await shell.openPath(target);
+          started = true;
+        } else {
+          const child = spawn(target, ['--from-setup'], {
+            detached: true, stdio: 'ignore', windowsHide: true,
+            cwd: path.dirname(target), env: cleanEnvForLaunch(),
+          });
+          child.unref();
+          started = true;
+        }
+      }
+    } catch {}
+    if (!started) { try { await shell.openPath(target); started = true; } catch {} }
+    setTimeout(() => {
+      try { if (installerWin && !installerWin.isDestroyed()) installerWin.destroy(); } catch {}
+      try { fs.rmSync(WIZ_TMP, { recursive: true, force: true }); } catch {}
+      try { app.exit(0); } catch { process.exit(0); }
+    }, 700);
+    return { started, target };
+  });
+
   ipcMain.handle('setup:launch', async (e, exe) => {
     const target = exe || process.execPath;
     let started = false;
@@ -2400,6 +2490,8 @@ function registerInstallerIpc() {
   // （向导模式没有 store、没有 httpServer 的收尾要等，quit 有时会被残留句柄拖住）
   const quitWizard = () => {
     try { if (installerWin && !installerWin.isDestroyed()) installerWin.destroy(); } catch {}
+    // 向导的 Chromium 目录是临时搭的，窗口没了就一起带走
+    try { fs.rmSync(WIZ_TMP, { recursive: true, force: true }); } catch {}
     setTimeout(() => { try { app.exit(0); } catch { process.exit(0); } }, 60);
   };
   ipcMain.handle('setup:quit', () => { quitWizard(); return true; });
@@ -2461,6 +2553,7 @@ app.whenReady().then(async () => {
     return startInstallerWindow('uninstall');
   }
   if (argv.includes('--setup') || isSetupExe) return startInstallerWindow('install');
+  try { cleanLegacyChromium(); } catch {}
   store = new Store(path.join(userRoot(), 'config.json'), DEFAULTS);
   fs.mkdirSync(path.join(userRoot(), 'media'), { recursive: true });
   // 修好 offlineUuid 之后，旧账号库里的错误 UUID 必须一起改过来

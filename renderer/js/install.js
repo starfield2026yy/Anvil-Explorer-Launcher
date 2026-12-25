@@ -414,14 +414,14 @@ function shortcutWarn(out) {
 function screenDone(out) {
   const dir = (out && out.target) || info.target;
   const data = (out && out.dataRoot) || info.dataRoot;
+  // 只有一颗「完成」。勾了「安装完成后立即启动」时，走 launchThenQuit：
+  // 主进程先把向导窗口关掉、进程退出，再由一个分离的 cmd 隔一秒拉起启动器，
+  // 所以玩家不会看到「安装页还在，又冒出一个窗口」。
   const acts = el('<div class="wiz-actions"></div>');
-  if (opts.launchAfter) {
-    acts.appendChild(btn(t('launchNow'), {
-      primary: true,
-      onClick: async () => { await W.launch(out && out.exe); },
-    }));
-  }
-  acts.appendChild(btn(t('finish'), { primary: !opts.launchAfter, onClick: () => W.quit() }));
+  acts.appendChild(btn(t('finish'), {
+    primary: true,
+    onClick: () => (opts.launchAfter && out && out.exe ? W.launchThenQuit(out.exe) : W.quit()),
+  }));
   shell([
     brand(),
     el(`<div class="wiz-ok">${t('doneTitle')}</div>`),

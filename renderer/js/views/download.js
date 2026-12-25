@@ -3,7 +3,7 @@ import { state, refresh, navigate } from '../app.js';
 import { capsule, icon, iconButton, panel, toast, modal, pickList, emptyState, loadingState } from '../ui.js';
 import { blockImg, loaderBlock } from '../icons.js';
 import { renderContent } from './content.js';
-import { ensureJavaPrompt, taskFloat, errorModal } from '../ui.js';
+import { ensureJavaPrompt, taskFloat, errorModal, isCancel } from '../ui.js';
 import { renderModpack } from './modpack.js';
 
 const W = window.ael;
@@ -203,9 +203,8 @@ export function renderDownload(data, ctx) {
           toast('安装完成');
         } catch (e) {
           task.done();
-          const msg = e.message || String(e);
-          if (/已取消/.test(msg)) { toast('已取消安装'); return; }
-          await errorModal('安装失败', msg);
+          if (isCancel(e)) { toast('已取消安装'); return; }
+          await errorModal('安装失败', e.message || String(e));
         }
       },
     });

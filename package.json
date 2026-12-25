@@ -1,7 +1,7 @@
 {
   "name": "ael",
   "productName": "Anvil Explorer Launcher",
-  "version": "1.13.9",
+  "version": "1.13.15",
   "homepage": "https://anvil-explorer-launcher.netlify.app/",
   "description": "AEL — Anvil Explorer Launcher",
   "main": "electron/main.js",

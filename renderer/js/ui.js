@@ -369,6 +369,15 @@ export async function ensureJavaPrompt({ instanceId = '', gameVersion = '' } = {
   return true;
 }
 
+/** 主进程把 abort 翻成了「操作被取消了。」这类人话，各处 catch 里别再各写一套正则 */
+export function isCancel(e) {
+  const m = (e && (e.message ? e.message : String(e))) || '';
+  // 只认「真的被取消」的措辞。别把「正在安装…等它装完再来（浮窗可以取消）」这种
+  // 排队提示也算成取消——那会把一条正经的阻塞错误显示成「已取消」。
+  if (/正在安装|等它装完|正在导入/.test(m)) return false;
+  return /已取消|被取消|操作被取消|abort|cancel/i.test(m);
+}
+
 /* ---------- 安装进度浮窗（隐藏后收成右下角进度球） ---------- */
 let floatBox = null;
 let miniBall = null;
@@ -439,30 +448,17 @@ export function taskFloat(title, taskId = '') {
   actions.append(hideBtn);
   if (taskId) {
     let asked = false;
-    let retry = null;
     const cancelBtn = capsule({ label: '取消', cls: 'sm', onClick: async () => {
       if (asked) return;
       asked = true;
       cancelBtn.querySelector('span').textContent = '取消中…';
-      let ok = false;
-      try { ok = await window.ael.cancelTask(taskId); } catch {}
-      if (!ok) {
-        // 主进程说没这个任务：面板本身就是个已经死掉的壳，直接收掉，
-        // 别再让它挂在右下角、底下还继续下着东西。
-        asked = false;
-        cancelBtn.querySelector('span').textContent = '取消';
-        writeDone();
-        toast('这个任务已经结束了');
-        return;
-      }
-      // 取消指令收到了，但下载可能是卡在一个不受 signal 管的环节：
-      // 6 秒还没收工就允许再点一次，别让按钮永久变成「取消中…」。
-      clearTimeout(retry);
-      retry = setTimeout(() => {
-        if (!floatBox) return;
-        asked = false;
-        cancelBtn.querySelector('span').textContent = '取消';
-      }, 6000);
+      // 点了就立刻收面板：玩家要的是「按下去这一下就停了」，
+      // 而不是盯着浮窗等后端把话回过来。真正的停止在后台继续做。
+      writeDone();
+      try { await window.ael.cancelTask(taskId); } catch {}
+      // 广播一下：谁拿着「同一时刻只能有一个任务」这种锁，都在这儿放掉，
+      // 不然取消之后下一次操作会被自己的锁挡在门外（「正在导入，等它装完」）。
+      try { window.dispatchEvent(new CustomEvent('ael:task-cancel', { detail: taskId })); } catch {}
     } });
     actions.append(cancelBtn);
   }

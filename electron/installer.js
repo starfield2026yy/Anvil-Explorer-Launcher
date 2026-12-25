@@ -267,7 +267,20 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
     if (exists(stray) && fs.readdirSync(stray).length === 0) fs.rmdirSync(stray);
   } catch {}
 
-  const targetExe = path.join(dst, path.basename(process.execPath));
+  // 装出来的程序一律叫 Anvil Explorer Launcher.exe。
+  // 不能拿 process.execPath 的文件名凑合：安装包自己在文件系统里叫
+  // AEL-<版本>-Setup.exe，照抄过去的话装好的那份 exe 名字里也带 Setup，
+  // 下次启动会被自己的「文件名含 Setup = 进安装向导」判定抓走。
+  let targetExe = path.join(dst, APP_EXE);
+  const copiedExe = path.join(dst, path.basename(process.execPath));
+  if (path.basename(copiedExe).toLowerCase() !== APP_EXE.toLowerCase()) {
+    try {
+      if (exists(copiedExe)) {
+        if (exists(targetExe)) fs.rmSync(targetExe, { force: true });
+        fs.renameSync(copiedExe, targetExe);
+      }
+    } catch { targetExe = copiedExe; }
+  }
   const mark = { version, installDir: dst, dataRoot, installedAt: new Date().toISOString() };
   fs.writeFileSync(path.join(dst, MARK), JSON.stringify(mark, null, 2), 'utf8');
   try {

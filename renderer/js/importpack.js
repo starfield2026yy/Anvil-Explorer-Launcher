@@ -5,7 +5,7 @@
 // 包里没写版本（论坛常见的"只有 mods/config 的 zip"）时，当场让你选版本和加载器，
 // 而不是丢一句"先自己装个原版"。
 import { state, refresh, navigate } from './app.js';
-import { modal, pickList, toast, taskFloat, errorModal } from './ui.js';
+import { modal, pickList, toast, taskFloat, errorModal, isCancel } from './ui.js';
 
 const W = window.ael;
 
@@ -45,6 +45,14 @@ export function acquireImport() {
 }
 export function releaseImport(id) {
   if (busy === id) busy = null;
+}
+// 浮窗上点了取消，锁立刻放掉：别等那个 promise 自己收尾，
+// 后端要是卡在不受 signal 管的环节上，玩家的下一次导入就永远进不来。
+if (typeof window !== 'undefined') {
+  window.addEventListener('ael:task-cancel', (e) => {
+    const id = e && e.detail;
+    if (!id || busy === id || (busy && String(id).startsWith('modpack'))) busy = null;
+  });
 }
 
 async function pickGameVersion() {
@@ -136,7 +144,9 @@ export async function importPackFlow(presetPath = null) {
   const task = taskFloat(`导入 ${instName}`, taskId);
   busy = taskId;
   try {
-    const inst = await W.importModpack({ file: picked.path, name: instName, ...override });
+    // taskId 必须带过去：浮窗的取消键和主进程 taskSignal 的 key 是同一个，
+    // 不带的话取消发过去主进程找不到任务，取消变成空按。
+    const inst = await W.importModpack({ file: picked.path, name: instName, taskId, ...override });
     task.update(1, '导入完成');
     await refresh('instances');
     state.config.selectedInstance = inst.id;
@@ -144,7 +154,13 @@ export async function importPackFlow(presetPath = null) {
     toast(`已导入「${inst.name}」：${inst.version} · ${inst.loader === 'vanilla' ? '原版' : inst.loader}，可以直接启动`);
     return inst;
   } catch (e) {
+    if (isCancel(e)) { toast('已取消导入'); return null; }
     toast('导入失败：' + (e.message || e));
     return null;
-  } finally { task.done(); }
+  } finally {
+    task.done();
+    // 不管成功、失败还是取消，这把锁都得放掉，否则下一次导入会被
+    // 「正在导入，等它装完或者先点取消」永远挡在门外。
+    releaseImport(taskId);
+  }
 }

@@ -5,7 +5,42 @@
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
 三段各管一件事：**主** = 不兼容（配置/数据结构改到旧版读不了），**次** = 新功能，**修订** = 修 bug。所以这一轮加了「拖进窗口导入整合包」这种新东西，就进位到 `1.10.0`（构建 86），紧跟的兜底修复是 `1.10.1`（构建 87）——之前把新功能塞进 `1.9.x` 是错的。
-当前：**v1.13.9 · 构建 99**。
+当前：**v1.13.15 · 构建 105**。
+
+## v105 · 点完成不再闪黑底控制台
+- **完成页那颗「黑底带文字的框」**：v103 的自动启动是「分离的 `cmd` + `ping` 等一秒 + `start`」，那条 cmd 会在桌面上闪一个控制台窗口，正是玩家看到的黑框。v104 已经把它换成直接 `spawn` 启动器，这一版再把细节补齐：`spawn` 带 `windowsHide`，并且如果目标 exe 的文件名里还带 `Setup`（老版本装出来的），改走 `shell.openPath`——等同玩家自己双击，既不会闪控制台，也不会被「文件名含 Setup = 进安装向导」的判定抓走。
+- 现在完成页两条路都没有任何 `cmd` / `powershell` 参与；卸载那条仍然走 `wscript` 隐藏执行。
+- 验证：`node --check` 全过；需要在 Windows 11 上看一次点完成后是否还有黑框。
+
+## v104 · 取消过一次之后不再「后面全被取消」；装完自动启动真的会拉起来
+- **取消一次，之后短时间内下载/导入全变成「已取消」**：取消时主进程只 abort 了信号，`beginInstall` 那道「正在安装「X」，等它装完再来」的闸没放开——如果被取消的那个任务卡在不受 signal 管的环节，它的 `finally` 迟迟不跑，闸就一直锁着。后面每次安装都撞在这条提示上；而渲染层的取消判定正则里有裸的「取消」两个字，于是这条正经的阻塞错误被显示成了「已取消安装」。现在两处都改：取消时立刻放开闸；取消判定先排除「正在安装 / 等它装完 / 正在导入」，只认「已取消 / 被取消 / abort」。
+- **装完自动启动：页面关了但启动器没起来**：上一版用一个分离的 `cmd` + `ping` 隔一秒再 `start`，本进程退出后那条 cmd 经常跑不到 `start` 就没下文了。改成先把向导窗口藏起来（视觉上就是「安装页没了」），立刻 `spawn` 装好的 exe，留 700ms 让它把进程立住再销毁窗口退出；`spawn` 失败则退回 `shell.openPath`。
+- 验证：`node --check` 全过；取消后连续再装、勾选自动启动需要在 Windows 11 上验。
+
+## v103 · 装完自动启动：等安装页没了再拉；主进程缺了 spawn 的引入
+- **自动启动改回「先关窗、后启动」**：位置页的「安装完成后立即启动」勾选恢复（默认勾上），完成页仍只有一颗「完成」。勾着它点完成时走新的 `setup:launchThenQuit`：先把向导窗口销毁、进程退出，再由一个分离的 `cmd` 隔一秒 `start` 装好的 exe。所以不会再出现「安装页还在，又冒出一个启动器」。
+- **`electron/main.js` 里 `spawn` 从来没被引入**：文件里一直在用 `spawn(...)`（拉起启动器、拉起游戏都是），但顶部没有 `require('child_process')`，调用时直接抛 `ReferenceError`，被 `try` 吞掉后走 `shell.openPath(process.execPath)` 兜底——而安装包里 `process.execPath` 就是安装包自己，于是「点启动又开一份安装向导」。现在补上引入，兜底逻辑也就不再被触发。
+- 验证：`node --check` 全过；勾选与不勾选两种完成路径需要在 Windows 11 上各走一遍。
+
+## v102 · 向导不再往 C 盘写；取消之后立刻能再装
+- **安装向导自己在往 `%APPDATA%\Anvil Explorer Launcher` 写 Cache**：上一版只把「正常启动」的运行时目录挪了，向导模式直接跳过重定向，于是向导窗口自己的 `Cache` / `Code Cache` / `GPUCache` / `DawnGraphiteCache` / `Session Storage` 全落在 C 盘。现在向导的运行时目录改到系统临时目录（`%TEMP%\ael-wizard-<pid>`），窗口一关就删，安装包所在文件夹里也不会再出现 `AnvilExplorerData`。
+- **旧残留顺手清掉**：正常启动时会把 `%APPDATA%\Anvil Explorer Launcher` 下 Chromium 那一堆（Cache、Code Cache、GPUCache、Dawn*、Local Storage、Session Storage、Preferences、Local State、Crashpad…）删一次，`installed.json` 和 `data` 原样保留。
+- **不再相信 `PORTABLE_EXECUTABLE_DIR`**：便携版不发行了，这个变量只会在安装包自解压时出现。之前它会把数据目录算到「安装包所在文件夹」，也就是那个莫名其妙的 `AnvilExplorerData`。现在程序本体目录一律取 exe 自己所在目录。
+- **取消之后提示「正在导入，等它装完或者先点取消」**：`busy` 这把锁原来只靠任务 promise 自己收尾来放，后端要是卡在不受取消信号管的环节，锁就永远不放。现在点了取消立刻广播 `ael:task-cancel`，锁当场释放。
+- 验证：`node --check` 全过；C 盘残留是否清干净、向导临时目录是否随窗口消失，需要在 Windows 11 上验。
+
+## v101 · 安装包不再在自家文件夹里建数据目录；装好的 exe 不会再被当成安装包
+- **双击安装包就冒出一个 `AnvilExplorerData`**：上一版为了把 Cache 挪出 C 盘，在进程启动时就重定向运行时目录，但只用参数（`--setup` / `--uninstall`）判断「这是向导」，双击安装包这个入口根本没有参数，于是向导一启动就在 exe 旁边建了 `AnvilExplorerData\runtime`（里面正是 `Cache` / `GPUCache` / `Code Cache` 那一套）。现在判定里加了一条：文件名带 `Setup` 也算向导，向导不碰任何数据目录。
+- **装好的 exe 名字里带着 Setup**：安装时是直接抄 `process.execPath` 的文件名，而安装包自己叫 `AEL-<版本>-Setup.exe`，抄过去之后装好的那份也叫这个名。现在统一改名为 `Anvil Explorer Launcher.exe`，快捷方式和注册表都指向它，启动时也不会再被「文件名含 Setup = 进安装向导」的判定抓走。
+- **完成页的「现在就启动」删掉了**，位置页的「安装完成后立即启动」勾选一起去掉。那颗按钮拉起来的其实是安装流程自己，点一下就又开一份向导，等于把玩家关在安装里。完成页现在只有一颗「完成」。
+- **设置 → 数据目录多一行「运行时目录」**：直接显示 Electron 的 userData 落在哪，配合上面的数据目录，C 盘还在长东西时一眼能看出是哪一个。
+- 验证：`node --check` 全过；安装包双击是否还建目录、装出的 exe 文件名与启动落点需要在 Windows 11 上验。
+
+## v100 · 取消就是当场取消
+- **点取消要等半天**：上一版把「取消中…」挂在浮窗上等主进程回话，玩家按下去之后面板还在转，感觉像没反应。现在点下去就立刻收面板，停止动作在后台做，界面不再等。
+- **取消后提示「导入失败：操作被取消了」**：错误人话表把 abort 翻成「操作被取消了。」，各处的 `catch` 又各自用 `/已取消/` 判一次，自然判不出来，于是走成了失败弹窗。现在统一走 `isCancel()`（`renderer/js/ui.js` 导出），失败弹窗里不会再出现取消；人话表本身也改成「已取消。」。
+- **取消后再装提示「正在导入」**：`importpack.js` 里的 `busy` 一旦设上就再没人释放，取消或失败之后这把锁永远锁着。现在 `finally` 里 `releaseImport(taskId)`，lock 跟着任务走。顺手补上导入时把 `taskId` 传给主进程——之前没传，浮窗的取消键和主进程 `taskSignal` 的 key 对不上，那一下是空按。
+- 验证：`node --check` 全过；取消的时序与「取消后立刻再装」需要在 Windows 11 上实测。
 
 ## v99 · C 盘不再长文件；点了取消就真的停
 - **数据在 D 盘、C 盘还是长出一大片**：Electron 自己的 `Cache` / `GPUCache` / `Session Storage` / `Local Storage` / Crashpad 默认写 `%APPDATA%\Anvil Explorer Launcher`，跟安装时选的数据目录无关。现在在 `app.whenReady` 之前就把 `userData` / `sessionData` / `crashDumps` 全部重定向到数据目录下的 `runtime\`，装到哪就只写在哪儿。`%APPDATA%\Anvil Explorer Launcher` 里只留 `installed.json` 这一份卸载标记。

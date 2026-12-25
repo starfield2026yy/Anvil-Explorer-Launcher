@@ -88,10 +88,17 @@ export function renderSettings(data, ctx) {
         <div class="sr-title">数据目录</div>
         <div class="sr-sub">游戏版本、模组缓存、Java 运行时都放这里；默认在软件本体旁边，不再塞 C 盘</div>
         <div class="sr-sub dir-line" style="margin-top:8px;color:#111;font-weight:600">读取中…</div>
+        <div class="sr-sub sr-rt" style="margin-top:4px;font-size:11px;color:#8a8f99;word-break:break-all"></div>
       </div>`;
     const line = p.querySelector('.dir-line');
     let info = null;
-    const show = (i) => { info = i; line.textContent = i.current; line.title = i.current; };
+    const rt = p.querySelector('.sr-rt');
+    const show = (i) => {
+      info = i;
+      line.textContent = i.current;
+      line.title = i.current;
+      if (rt) { rt.textContent = `运行时目录：${i.runtime || '—'}`; rt.title = i.runtime || ''; }
+    };
     W.dataInfo().then(show).catch(() => { line.textContent = '读取失败'; });
 
     const move = capsule({ label: '迁移', icon: 'download', cls: 'sm', title: '把现有数据搬到默认位置', onClick: async () => {
