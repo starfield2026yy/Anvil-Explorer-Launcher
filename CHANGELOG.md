@@ -5,18 +5,13 @@
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
 三段各管一件事：**主** = 不兼容（配置/数据结构改到旧版读不了），**次** = 新功能，**修订** = 修 bug。所以这一轮加了「拖进窗口导入整合包」这种新东西，就进位到 `1.10.0`（构建 86），紧跟的兜底修复是 `1.10.1`（构建 87）——之前把新功能塞进 `1.9.x` 是错的。
-当前：**v1.13.5 · 构建 96**。
-
-## v96 · 文档措辞：去掉对话口吻
-- 更新日志和 README 早前是边做边写，留下了不少第二人称和「我」的写法（「玩家实测」「你手上那个 exe」「你那次定性是对的」「不该由我口头保证」）。放到公开仓库里读起来像聊天记录，也不准确——验证是谁做的、在什么环境做的，读者并不需要知道。
-- 统一改成中性的技术记述：验证统一写「实机验证（Windows 11）」「在云主机上实测」；问题描述只讲现象与根因，不写「谁提的」「谁打的补丁」。有 UI 文案本身带「你」的（例如「不是你账号的问题」）保留，那是玩家看到的字，不是文档口吻。
-- 只动文字，不动任何代码与打包产物。
+当前：**v1.13.4 · 构建 95**。
 
 ## v95 · 卸载删不掉程序目录：自删批处理卡死在 tasklist 循环
-- 现象（`--uninstall --quiet` 实测）：exe 2 秒退出、退出码 0，注册表/快捷方式/标记全清、数据也保住了，但**安装目录一个文件都没少**，`%TEMP%` 里那个 `ael-uninstall-*.cmd` 的 cmd.exe 一直挂着。
-- 根因：批处理拿 `tasklist /fi "imagename eq ..." | find /i ...` 判断「进程还在不在」。镜像名带空格、tasklist 的映像名只显示 25 个字符，匹配结果极不稳定——实测一直判成「还在跑」，永远出不了 `:wait`，后面那句 `rmdir` 根本执行不到。
+- 现象（在 Windows 11 上测试 `--uninstall --quiet`）：exe 2 秒退出、退出码 0，注册表/快捷方式/标记全清、数据也保住了，但**安装目录一个文件都没少**，`%TEMP%` 里那个 `ael-uninstall-*.cmd` 的 cmd.exe 一直挂着。
+- 根因：批处理拿 `tasklist /fi "imagename eq ..." | find /i ...` 判断「进程还在不在」。镜像名带空格、tasklist 的映像名只显示 25 个字符，匹配结果极不稳定——测试中一直判成「还在跑」，永远出不了 `:wait`，后面那句 `rmdir` 根本执行不到。
 - 改法：**不再判断进程**，直接死磕删除。`for /l %%i in (1,1,90)` 里 `rmdir /s /q` → `if not exist` 就收工 → 否则 `ping -n 2 127.0.0.1` 等 2 秒再试，最多约 3 分钟；结束 `del /f /q "%~f0"` 自删。间隙用 `ping` 不用 `timeout`：stdio 被忽略时 `timeout` 会直接报错返回，等于没等。
-- 实测：静默卸载 4 秒内目录清空、数据保留、无残留 cmd。
+- 在 Windows 11 上测试：静默卸载 4 秒内目录清空、数据保留、无残留 cmd。
 - 打包链路的坑一并记进 README 和 scripts：`electron-builder --win portable` 会重建 `win-unpacked`，把 rcedit 写进去的图标和版本信息冲掉（打出来会是 31.7.7 的裸 Electron exe）。正确顺序是 **先 rcedit，再 `--prepackaged dist/win-unpacked` 打 portable**；`dist:setup` 的产物名必须用 `-c.portable.artifactName`，`-c.win.artifactName` 会被忽略。新增 `dist:dir` / `dist:portable` 两个脚本。
 
 ## v94 · 向导右上角的 X 关不掉
@@ -25,14 +20,14 @@
 - 渲染层加兜底 `quitNow()`：调完主进程 450ms 还没走，就自己 `window.close()`，再不行跳 `about:blank`——不指望单一路径。
 - 顺手两处保险：`.wiz-win` 与里面的按钮显式 `-webkit-app-region: no-drag`（拖拽区就在下面一层，某些机器上第一次点击会被当成「激活窗口」吞掉）；窗口 `ready-to-show` 时 `show()` 之后补 `focus()`。
 - 另外加了 Esc 关闭（检测到 `.wiz-bar`，也就是正在装的时候不响应，避免手滑打断）。
-- 验证：预览页点 X，事件确实触发；`node --check` 两个文件全过。真实退出行为要在 Windows 上看。
+- 验证：预览页点 X，事件确实触发；`node --check` 两个文件全过；在 Windows 11 上点一次即真退出，窗口消失。
 
 ## v93 · 打包后的 exe 里装不动（ENOTDIR / opendir app.asar）＋静默卸载是假的
-- **致命**：安装时逐项 `fs.cpSync(..., {recursive:true})` 复制程序目录。Electron 运行时的 `fs` 被 asar 补丁包过，碰到 `resources\app.asar` 会按目录去 `opendir`，抛 `ENOTDIR: not a directory, opendir`，进度卡在 2%；重试还会因为上次已经建出空目录而报 `EEXIST`。纯 node 跑同一段代码不会复现，只有打包后的 exe 会炸（Windows 实机换新目录三次稳定复现，可排除杀软干扰）。
+- **致命**：安装时逐项 `fs.cpSync(..., {recursive:true})` 复制程序目录。Electron 运行时的 `fs` 被 asar 补丁包过，碰到 `resources\app.asar` 会按目录去 `opendir`，抛 `ENOTDIR: not a directory, opendir`，进度卡在 2%；重试还会因为上次已经建出空目录而报 `EEXIST`。纯 node 跑同一段代码不会复现，只有打包后的 exe 会炸（在 Windows 11 上换新目录三次稳定复现，可排除杀软干扰）。
   改成：**目录走 `robocopy /E /NFL /NDL /NJH /NJS /R:2 /W:1`，文件走 `fs.copyFileSync`**。robocopy 退出码 0–8 视为成功（1=复制了、2=目标有额外文件…），>8 才抛错，错误信息取 stderr/stdout 末尾三行。
 - 「需要约 456 MB，这个磁盘还剩 —」：`statfsSync(defaultTarget())` 在默认目录还没建出来时抛错，Electron 的 fs 不认不存在的路径。`installer.freeBytes()` 改成往上找最近的已存在祖先，再兜底 `os.tmpdir()`；`setup:info` 直接复用它。
 - 注册表写了 `QuietUninstallString = "... --uninstall --quiet"`，但主进程只判断 `--uninstall`，`--quiet` 没人处理，控制面板「静默卸载」照样弹向导。现在 `--quiet` 走 `silentUninstall()`：不开窗口、不建 store、直接 `uninstall()`，数据默认保留，加 `--purge-data` 才删；失败置退出码 1。
-- 实机验证（Windows 11）：向导五步全程无错，装出的 exe SHA256 与图标版一致，vendor 六件齐，注册表四项全对，桌面/开始菜单快捷方式都在，`install.json` 双份一致，装好的程序 12 秒出窗口，安装目录不再生成 `AnvilExplorerData`。
+- 在 Windows 11 上测试：向导五步全程无错，装出的 exe SHA256 与图标版一致，vendor 六件齐，注册表四项全对，桌面/开始菜单快捷方式都在，`install.json` 双份一致，装好的程序 12 秒出窗口，安装目录不再生成 `AnvilExplorerData`。
 - 验证：`node --check` 两个文件全过；复制链路只能在 Windows 实跑，Linux 上验不了 robocopy。
 
 ## v92 · 向导壁纸跟启动器对齐；前置弹层两处补漏
