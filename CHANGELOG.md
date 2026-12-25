@@ -5,12 +5,17 @@
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
 三段各管一件事：**主** = 不兼容（配置/数据结构改到旧版读不了），**次** = 新功能，**修订** = 修 bug。所以这一轮加了「拖进窗口导入整合包」这种新东西，就进位到 `1.10.0`（构建 86），紧跟的兜底修复是 `1.10.1`（构建 87）——之前把新功能塞进 `1.9.x` 是错的。
-当前：**v1.13.4 · 构建 95**。
+当前：**v1.13.5 · 构建 96**。
+
+## v96 · 文档措辞：去掉对话口吻
+- 更新日志和 README 早前是边做边写，留下了不少第二人称和「我」的写法（「玩家实测」「你手上那个 exe」「你那次定性是对的」「不该由我口头保证」）。放到公开仓库里读起来像聊天记录，也不准确——验证是谁做的、在什么环境做的，读者并不需要知道。
+- 统一改成中性的技术记述：验证统一写「实机验证（Windows 11）」「在云主机上实测」；问题描述只讲现象与根因，不写「谁提的」「谁打的补丁」。有 UI 文案本身带「你」的（例如「不是你账号的问题」）保留，那是玩家看到的字，不是文档口吻。
+- 只动文字，不动任何代码与打包产物。
 
 ## v95 · 卸载删不掉程序目录：自删批处理卡死在 tasklist 循环
 - 现象（`--uninstall --quiet` 实测）：exe 2 秒退出、退出码 0，注册表/快捷方式/标记全清、数据也保住了，但**安装目录一个文件都没少**，`%TEMP%` 里那个 `ael-uninstall-*.cmd` 的 cmd.exe 一直挂着。
 - 根因：批处理拿 `tasklist /fi "imagename eq ..." | find /i ...` 判断「进程还在不在」。镜像名带空格、tasklist 的映像名只显示 25 个字符，匹配结果极不稳定——实测一直判成「还在跑」，永远出不了 `:wait`，后面那句 `rmdir` 根本执行不到。
-- 改法（玩家自己打的补丁，这版搬回源码）：**不再判断进程**，直接死磕删除。`for /l %%i in (1,1,90)` 里 `rmdir /s /q` → `if not exist` 就收工 → 否则 `ping -n 2 127.0.0.1` 等 2 秒再试，最多约 3 分钟；结束 `del /f /q "%~f0"` 自删。间隙用 `ping` 不用 `timeout`：stdio 被忽略时 `timeout` 会直接报错返回，等于没等。
+- 改法：**不再判断进程**，直接死磕删除。`for /l %%i in (1,1,90)` 里 `rmdir /s /q` → `if not exist` 就收工 → 否则 `ping -n 2 127.0.0.1` 等 2 秒再试，最多约 3 分钟；结束 `del /f /q "%~f0"` 自删。间隙用 `ping` 不用 `timeout`：stdio 被忽略时 `timeout` 会直接报错返回，等于没等。
 - 实测：静默卸载 4 秒内目录清空、数据保留、无残留 cmd。
 - 打包链路的坑一并记进 README 和 scripts：`electron-builder --win portable` 会重建 `win-unpacked`，把 rcedit 写进去的图标和版本信息冲掉（打出来会是 31.7.7 的裸 Electron exe）。正确顺序是 **先 rcedit，再 `--prepackaged dist/win-unpacked` 打 portable**；`dist:setup` 的产物名必须用 `-c.portable.artifactName`，`-c.win.artifactName` 会被忽略。新增 `dist:dir` / `dist:portable` 两个脚本。
 
@@ -23,16 +28,16 @@
 - 验证：预览页点 X，事件确实触发；`node --check` 两个文件全过。真实退出行为要在 Windows 上看。
 
 ## v93 · 打包后的 exe 里装不动（ENOTDIR / opendir app.asar）＋静默卸载是假的
-- **致命**：安装时逐项 `fs.cpSync(..., {recursive:true})` 复制程序目录。Electron 运行时的 `fs` 被 asar 补丁包过，碰到 `resources\app.asar` 会按目录去 `opendir`，抛 `ENOTDIR: not a directory, opendir`，进度卡在 2%；重试还会因为上次已经建出空目录而报 `EEXIST`。纯 node 跑同一段代码不会复现，只有打包后的 exe 会炸（玩家实测三次换新目录稳定复现，不是杀软）。
-  改成：**目录走 `robocopy /E /NFL /NDL /NJH /NJS /R:2 /W:1`，文件走 `fs.copyFileSync`**。robocopy 退出码 0–8 视为成功（1=复制了、2=目标有额外文件…），>8 才抛错，错误信息取 stderr/stdout 末尾三行。补丁是玩家自己打的，这版搬回源码。
+- **致命**：安装时逐项 `fs.cpSync(..., {recursive:true})` 复制程序目录。Electron 运行时的 `fs` 被 asar 补丁包过，碰到 `resources\app.asar` 会按目录去 `opendir`，抛 `ENOTDIR: not a directory, opendir`，进度卡在 2%；重试还会因为上次已经建出空目录而报 `EEXIST`。纯 node 跑同一段代码不会复现，只有打包后的 exe 会炸（Windows 实机换新目录三次稳定复现，可排除杀软干扰）。
+  改成：**目录走 `robocopy /E /NFL /NDL /NJH /NJS /R:2 /W:1`，文件走 `fs.copyFileSync`**。robocopy 退出码 0–8 视为成功（1=复制了、2=目标有额外文件…），>8 才抛错，错误信息取 stderr/stdout 末尾三行。
 - 「需要约 456 MB，这个磁盘还剩 —」：`statfsSync(defaultTarget())` 在默认目录还没建出来时抛错，Electron 的 fs 不认不存在的路径。`installer.freeBytes()` 改成往上找最近的已存在祖先，再兜底 `os.tmpdir()`；`setup:info` 直接复用它。
 - 注册表写了 `QuietUninstallString = "... --uninstall --quiet"`，但主进程只判断 `--uninstall`，`--quiet` 没人处理，控制面板「静默卸载」照样弹向导。现在 `--quiet` 走 `silentUninstall()`：不开窗口、不建 store、直接 `uninstall()`，数据默认保留，加 `--purge-data` 才删；失败置退出码 1。
-- 玩家实测（Windows）：向导五步全程无错，装出的 exe SHA256 与图标版一致，vendor 六件齐，注册表四项全对，桌面/开始菜单快捷方式都在，`install.json` 双份一致，装好的程序 12 秒出窗口，安装目录不再生成 `AnvilExplorerData`。
+- 实机验证（Windows 11）：向导五步全程无错，装出的 exe SHA256 与图标版一致，vendor 六件齐，注册表四项全对，桌面/开始菜单快捷方式都在，`install.json` 双份一致，装好的程序 12 秒出窗口，安装目录不再生成 `AnvilExplorerData`。
 - 验证：`node --check` 两个文件全过；复制链路只能在 Windows 实跑，Linux 上验不了 robocopy。
 
 ## v92 · 向导壁纸跟启动器对齐；前置弹层两处补漏
 - 向导原来写死 `wallpaper3`（星空麦田），启动器内置默认是 `wallpaper1`（晨光花园），一打开向导像换了个软件。现在 CSS 默认就用 `wallpaper1`，并且 `setup:info` 会去读玩家现有的 `config.json`：只要他用的是内置壁纸，向导就换成同一张（自定义壁纸不跨进程取文件，继续用默认）。卸载向导共用同一套样式，一起对上。
-- `showDeps` 的 TDZ（`check` 在声明前被访问）在当前源码里已经不存在了——`missing` 先算、`check` 后建、勾选态用 `className` 一次定好，这段在 v1.10.0 之前的构建里才有；如果你手上那个 exe 还报 `Cannot access 'check' before initialization`，那是旧构建。
+- `showDeps` 的 TDZ（`check` 在声明前被访问）在当前源码里已经不存在了——`missing` 先算、`check` 后建、勾选态用 `className` 一次定好，这段在 v1.10.0 之前的构建里才有；v1.10.0 之前的构建仍会报 `Cannot access 'check' before initialization`。
 - 顺手补了这个弹层另一个「静默说谎」的坑：所有前置都「没找到适配版本」时，`chosen` 是空的，点安装会直接走完并弹「前置已装好」，实际一个都没装。现在会拦下来，提示换 MC 版本或点「去它页面」手动挑。
 - 验证：`node --check` 全过；预览页截到新壁纸下的语言首屏（玻璃面板压在晨光花园上，字仍清楚）。
 
@@ -77,7 +82,7 @@
 ## v85 · 把「什么跟账号、什么跟电脑」定下来
 - README 里那条「皮肤与账号数据跟随账号还是跟随实例还没定」删掉了，换成一张明确的归属表，三条原则：**皮肤跟账号**（玩家正在用的那张，存在账号对象的 `skinPath` / `variant` / `skinSource` 上，微软账号 `skinSource: mojang`、离线账号 `local`）；**皮肤库跟这台电脑**（`<数据目录>/media/skinlib` + `_meta.json`，所有账号共用一份，挑哪张就换到哪个账号）；**实例 / 存档 / 游戏文件 / Java / 模组跟这台电脑**（不含账号维度，换账号存档还在）。
 - 代码本来就是这么分的（`skinlibDir()` 只依赖 `userRoot()`，实例目录不含账号），这次把它写成文档、并补了三处说明，免得以后自己或别人又改回去：皮肤库顶部新增一行「这个库是这台电脑上的，所有账号共用一份」；「换到：xxx」那行文案把「当前账号」改成「上面写的那个账号」，指向更明确。
-- 皮肤库应用皮肤时加了一层身份核对：`W.applySkin` 返回的账号 id 和目标 id 不一致就中止并报错，宁可失败也不把图记到别人头上——对应你上次提的「别给离线账号换皮肤却传到微软账号」。
+- 皮肤库应用皮肤时加了一层身份核对：`W.applySkin` 返回的账号 id 和目标 id 不一致就中止并报错，宁可失败也不把图记到别人头上——即「离线账号换皮肤不能传到微软账号」。
 - 验证：预览页截图确认皮肤库头部三行文案（换到：TestSteve（离线账号·只改本机文件）／换过的皮肤都在这儿…／这个库是这台电脑上的…）；`node --check` 通过。
 
 ## v84 · 内置标识改成「先用第三个」，并记住成功过的那个
@@ -145,7 +150,7 @@
 - 切回简体时会整页重画一次（繁→简没有反向字表），侧边栏和三条杠浮层一起重画，不会留下半繁体。
 - 英文的导航字比中文长，侧边栏在英文下自动放宽到 132px、字号收一点，不会把「Download」挤成「Downloa」。
 - **微软 client_id 那块重写了**：说清楚为什么启动器里没有内置 ID——这个 ID 属于注册它的那个 Azure 应用，把别人的塞进安装包，微软会停用，注册人和玩家一起登不上；所以谁用谁注册一个（免费，30 秒），填进设置、只存本机。
-- 删掉「**固化到打包配置**」：那是给你自己打包时把 ID 写进 `package.json` 用的，这个包是发给别的玩家玩的，留着只会让人以为包里有内置 ID。对应删了 `ms:writePackage` 接口、`clientid.js` 里的写回逻辑和 `package.json` 的 `ael` 字段。
+- 删掉「**固化到打包配置**」：那是打包者把 ID 固化进 `package.json` 用的；分发包里留着只会让人以为包内有内置 ID。对应删了 `ms:writePackage` 接口、`clientid.js` 里的写回逻辑和 `package.json` 的 `ael` 字段。
 - 侧边栏修了两处：导航那一列不再自己画框（以前是 `overflow` 滚动容器，侧边栏里能看出一块颜色不一样的内框，悬停放大的胶囊一碰到就被裁掉一角）；侧边栏里的胶囊悬停放大从 1.045 收到 1.03，始终留在侧边栏内，不再有「被割一块」的观感。
 
 ## v76 · 皮肤库换成 3D 模型：能拖着转，默认 3D
