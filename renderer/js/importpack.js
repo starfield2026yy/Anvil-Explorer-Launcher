@@ -74,8 +74,10 @@ async function pickGameVersion() {
  */
 export async function importPackFlow(presetPath = null) {
   if (busy) {
-    toast('正在导入，等它装完或者先点取消', 3000);
-    return null;
+    // 玩家已经又点了一次导入，说明上一个他不要了：直接把它停掉接着干，
+    // 别用一句「正在导入」把人挡在门外（上一个卡住时能挡到天荒地老）。
+    try { await window.ael.cancelTask(busy); } catch {}
+    busy = null;
   }
   // presetPath：从资源管理器拖进来的文件，跳过「挑文件」那一步
   let picked;

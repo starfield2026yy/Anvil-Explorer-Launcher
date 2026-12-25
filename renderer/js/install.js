@@ -420,7 +420,7 @@ function screenDone(out) {
   const acts = el('<div class="wiz-actions"></div>');
   acts.appendChild(btn(t('finish'), {
     primary: true,
-    onClick: () => (opts.launchAfter && out && out.exe ? W.launchThenQuit(out.exe) : W.quit()),
+    onClick: () => (opts.launchAfter && out && out.exe ? W.launchThenQuit(out.exe, data) : W.quit()),
   }));
   shell([
     brand(),

@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld('wiz', {
   install: clean((payload) => ipcRenderer.invoke('setup:start', payload)),
   launch: clean((exe) => ipcRenderer.invoke('setup:launch', exe)),
   // 装完自动启动：先关向导窗口，再拉起启动器
-  launchThenQuit: clean((exe) => ipcRenderer.invoke('setup:launchThenQuit', exe)),
+  launchThenQuit: clean((exe, dataRoot) => ipcRenderer.invoke('setup:launchThenQuit', exe, dataRoot)),
   uninfo: clean(() => ipcRenderer.invoke('unsetup:info')),
   uninstall: clean((payload) => ipcRenderer.invoke('unsetup:start', payload)),
   quit: clean(() => ipcRenderer.invoke('setup:quit')),

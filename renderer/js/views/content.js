@@ -511,7 +511,13 @@ export function renderContent(kind, ctx) {
                 return;
               }
             }
-            const taskId = kind === 'modpack' ? acquireImport() : '';
+            let taskId = kind === 'modpack' ? acquireImport() : '';
+            if (kind === 'modpack' && !taskId) {
+              // 上一次整合包任务还挂着？先把它停掉，再接着装这次的。
+              try { await window.ael.cancelTask('modpack'); } catch {}
+              await new Promise((r) => setTimeout(r, 300));
+              taskId = acquireImport();
+            }
             if (kind === 'modpack' && !taskId) { toast('正在装另一个整合包，等它完成或先取消', 3000); return; }
             btn.querySelector('span').textContent = '下载中';
             const task = taskFloat(`安装 ${project.title || v.fileName || ''}`, taskId || '');

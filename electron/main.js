@@ -53,6 +53,20 @@ const RENDERER = path.join(ROOT, 'renderer');
  */
 const WIZ_TMP = path.join(os.tmpdir(), `ael-wizard-${process.pid}`);
 
+/** 当前这次是不是 %TEMP% 里那份卸载副本；是的话安装目录要从命令行拿 */
+const UNINST_COPY = process.argv.includes('--uninstall-copy');
+function isWinLike() { return process.platform === 'win32'; }
+function underTemp(p) {
+  try { return path.resolve(p).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase()); } catch { return false; }
+}
+/** 从 argv 里取 "--key value" */
+function argValue(key) {
+  const i = process.argv.indexOf(key);
+  return i >= 0 ? process.argv[i + 1] : null;
+}
+const UNINST_DIR = argValue('--uninstall-dir');
+const UNINST_DATA = argValue('--uninstall-data');
+
 /** 拉起装好的启动器前必须洗掉的环境变量：
  *  继承来的 PORTABLE_* 会让它以为自己是便携版（数据落回安装包文件夹，甚至再进一次向导） */
 function cleanEnvForLaunch() {
@@ -715,10 +729,9 @@ function registerIpc() {
     // 点了取消但还没走到真正下载那一步时（比如「安装」按钮先等在准备 Java），
     // 这个 key 根本还没登记，直接返回 false 会让界面弹出「任务已经结束」，
     // 而底下该下的东西照样在下 —— 所以只有一个任务在跑时就把它停掉。
-    if (taskAborts.size === 1) {
-      const only = taskAborts.values().next().value;
-      if (only) { only.abort(); }
-    }
+    // 找不到这个 key 就把它手上还在跑的统统停掉：玩家点的是「取消」，
+    // 宁可多停一个，也不要出现「按了取消、底下还在下」。
+    for (const ac of taskAborts.values()) { try { ac.abort(); } catch {} }
     // 取消之后这道闸必须立刻放开：有些环节卡在不受 signal 管的地方，
     // 它的 finally 迟迟不跑，beginInstall 的「正在安装…」就会把后面
     // 每一次下载都挡住（玩家看到的就是「点什么都被取消」）。
@@ -2324,8 +2337,14 @@ function createWindow(port) {
     },
   });
 
-  // 从安装向导里拉起来的这一次，明确落在「开始」页，不要受任何历史路由影响
-  const fromSetup = process.argv.includes('--from-setup');
+  // 从安装向导里拉起来的这一次，明确落在「开始」页，不要受任何历史路由影响。
+  // 走 shell.openPath 时传不了命令行参数，所以向导会先在数据目录留一个一次性标记。
+  let marker = false;
+  try {
+    const f = path.join(userRoot(), '.from-setup');
+    if (fs.existsSync(f)) { marker = true; fs.rmSync(f, { force: true }); }
+  } catch {}
+  const fromSetup = process.argv.includes('--from-setup') || marker;
   win.loadURL(`http://127.0.0.1:${port}/index.html${fromSetup ? '?page=start' : ''}`);
   win.once('ready-to-show', () => win.show());
 
@@ -2426,28 +2445,34 @@ function registerInstallerIpc() {
   // 留 700ms 让它把进程立住，再真正销毁窗口退出。
   // 不能用「分离的 cmd + ping 等一秒」那套：这个进程退出后，那条 cmd 经常
   // 还没跑到 start 就没下文了，表现就是「页面关了，但启动器没起来」。
-  ipcMain.handle('setup:launchThenQuit', async (e, exe) => {
+  ipcMain.handle('setup:launchThenQuit', async (e, exe, dataRoot) => {
     const target = exe || path.join(setupWizard.defaultTarget(), setupWizard.APP_EXE);
+    // 先把向导窗口藏起来：玩家看到的是「安装页没了」，然后启动器才起来
     try { if (installerWin && !installerWin.isDestroyed()) installerWin.hide(); } catch {}
+    // 首次启动落在「开始」页：不靠命令行参数（走 shell.openPath 传不了），
+    // 在数据目录放一个一次性标记，启动器读到就跳开始页并删掉。
+    try {
+      const dr = dataRoot || (setupWizard.installedInfo() || {}).dataRoot;
+      if (dr) { fs.mkdirSync(dr, { recursive: true }); fs.writeFileSync(path.join(dr, '.from-setup'), '1', 'utf8'); }
+    } catch {}
     let started = false;
     try {
       if (fs.existsSync(target)) {
-        // 老版本装出来的 exe 名字里还带 Setup，直接 spawn 它会被「文件名含 Setup =
-        // 进安装向导」的判定抓走；这种情况交给系统 ShellExecute，等于玩家自己双击。
-        if (/setup/i.test(path.basename(target))) {
-          await shell.openPath(target);
-          started = true;
-        } else {
-          const child = spawn(target, ['--from-setup'], {
-            detached: true, stdio: 'ignore', windowsHide: true,
-            cwd: path.dirname(target), env: cleanEnvForLaunch(),
-          });
-          child.unref();
-          started = true;
-        }
+        // 走系统 ShellExecute：等同玩家自己双击，不产生控制台、也不受本进程退出的影响
+        const r = await shell.openPath(target);
+        started = !r;
       }
     } catch {}
-    if (!started) { try { await shell.openPath(target); started = true; } catch {} }
+    if (!started) {
+      try {
+        const child = spawn(target, ['--from-setup'], {
+          detached: true, stdio: 'ignore', windowsHide: true,
+          cwd: path.dirname(target), env: cleanEnvForLaunch(),
+        });
+        child.unref();
+        started = true;
+      } catch {}
+    }
     setTimeout(() => {
       try { if (installerWin && !installerWin.isDestroyed()) installerWin.destroy(); } catch {}
       try { fs.rmSync(WIZ_TMP, { recursive: true, force: true }); } catch {}
@@ -2477,18 +2502,25 @@ function registerInstallerIpc() {
   });
 
   ipcMain.handle('unsetup:info', () => {
-    const plan = setupWizard.uninstallPlan();
+    const plan = setupWizard.uninstallPlan({ installDir: UNINST_DIR, dataRoot: UNINST_DATA });
     return { ...plan, version: appVersion.read(ROOT).version };
   });
 
   ipcMain.handle('unsetup:start', async (e, payload = {}) => {
-    const out = await setupWizard.uninstall({ deleteData: !!payload.deleteData }, progress);
+    const out = await setupWizard.uninstall({
+      deleteData: !!payload.deleteData,
+      installDir: UNINST_DIR,
+      dataRoot: UNINST_DATA,
+      selfPath: UNINST_COPY ? process.execPath : null,
+    }, progress);
     return out;
   });
 
   // 关闭向导：window.destroy() + app.exit()，不走 app.quit() 那套优雅退出
   // （向导模式没有 store、没有 httpServer 的收尾要等，quit 有时会被残留句柄拖住）
   const quitWizard = () => {
+    // 卸载时「删安装目录」必须等我们退出：这里先起清理批处理，再关窗口退出
+    try { setupWizard.spawnCleanup(); } catch {}
     try { if (installerWin && !installerWin.isDestroyed()) installerWin.destroy(); } catch {}
     // 向导的 Chromium 目录是临时搭的，窗口没了就一起带走
     try { fs.rmSync(WIZ_TMP, { recursive: true, force: true }); } catch {}
@@ -2531,12 +2563,16 @@ async function startInstallerWindow(mode) {
 async function silentUninstall() {
   const purge = process.argv.includes('--purge-data') || process.argv.includes('--purge');
   try {
-    await setupWizard.uninstall({ deleteData: purge }, () => {});
+    await setupWizard.uninstall({
+      deleteData: purge, installDir: UNINST_DIR, dataRoot: UNINST_DATA,
+      selfPath: UNINST_COPY ? process.execPath : null,
+    }, () => {});
   } catch (e) {
     console.error('[ael] 静默卸载失败：' + (e && e.message ? e.message : e));
     process.exitCode = 1;
   }
-  // 自删除批处理要先看到进程退出，这里给一点余量
+  // 安装目录要等进程退出才能删
+  try { setupWizard.spawnCleanup(); } catch {}
   setTimeout(() => app.quit(), 300);
 }
 
@@ -2546,8 +2582,16 @@ app.whenReady().then(async () => {
   // 「安装包」= 文件名带 Setup 的便携版 exe。双击它走向导；
   // 普通便携版、已经装好的那份都不会进这里。
   const portableFile = process.env.PORTABLE_EXECUTABLE_FILE || '';
-  const isSetupExe = /setup/i.test(path.basename(portableFile));
+  // 还有个坑：从向导里用 shell.openPath 拉起启动器时，子进程会继承我们的环境变量，
+  // PORTABLE_EXECUTABLE_FILE 仍然指着 AEL-<版本>-Setup.exe。只看文件名的话，装好的
+  // 启动器会以为自己是安装包，于是又开一份安装向导。
+  // 已经装好（exe 旁边有 install.json）就永远不是安装包。
+  let installedHere = false;
+  try { installedHere = !!setupWizard.installedInfo(); } catch {}
+  const isSetupExe = !installedHere && /setup/i.test(path.basename(portableFile));
   if (argv.includes('--uninstall')) {
+    // 卸载的执行体就是我们自己（安装目录里的 exe）。真正的目录清理放到
+    // 「向导关掉、进程退出之后」由一段隐藏批处理做，见 spawnCleanup()。
     // 控制面板里的 QuietUninstallString 带 --quiet：静默卸载，不弹窗口
     if (argv.includes('--quiet')) return silentUninstall();
     return startInstallerWindow('uninstall');

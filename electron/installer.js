@@ -328,10 +328,12 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
 
 /* ---------------- 卸载 ---------------- */
 
-function uninstallPlan() {
+function uninstallPlan(opts = {}) {
   const info = installedInfo();
-  const dir = info ? info.installDir || exeDir() : exeDir();
-  const dataRoot = (info && info.dataRoot) || path.join(appDataHome(), 'data');
+  // 卸载是在 %TEMP% 里那份副本里跑的，exe 自己的目录已经不是安装目录了，
+  // 所以允许从命令行把真正的安装目录 / 数据目录带进来。
+  const dir = opts.installDir || (info ? info.installDir || exeDir() : exeDir());
+  const dataRoot = opts.dataRoot || (info && info.dataRoot) || path.join(appDataHome(), 'data');
   const items = [
     { key: 'app', label: '程序本体（含内置 Java 运行时）', path: dir, size: dirSize(dir), must: true },
     { key: 'desktop', label: '桌面快捷方式', path: path.join(desktopPath(), 'Anvil Explorer Launcher.lnk'), size: 0, must: true, file: true },
@@ -343,12 +345,15 @@ function uninstallPlan() {
   return { dir, dataRoot, items: items.filter((it) => it.reg || exists(it.path) || it.size > 0) };
 }
 
-async function uninstall({ deleteData = false }, onProgress = () => {}) {
-  const plan = uninstallPlan();
+async function uninstall({ deleteData = false, installDir = null, dataRoot = null, selfPath = null }, onProgress = () => {}) {
+  const plan = uninstallPlan({ installDir, dataRoot });
   const steps = plan.items.filter((it) => it.must || (it.key === 'data' && deleteData));
   let i = 0;
   for (const it of steps) {
     onProgress(0.05 + 0.75 * (i / Math.max(1, steps.length)), `清理 ${it.label}`);
+    // 程序目录现在不删：里面这份 exe 正被我们自己占用，硬删只会删一半。
+    // 交给进程退出后的清理批处理，一次删干净。
+    if (it.key === 'app') { pendingCleanupDir = it.path; i++; continue; }
     if (it.reg) removeRegistry();
     else if (it.file) removeShortcut(it.path);
     else rmrf(it.path);
@@ -364,43 +369,48 @@ async function uninstall({ deleteData = false }, onProgress = () => {}) {
     for (const f of legacy) if (exists(f)) rmrf(f);
   } catch {}
   try { fs.rmSync(markHome(), { force: true }); } catch {}
-  // 程序目录不能在自己还在跑的时候删：交给一个临时批处理，等进程退出后再删
-  const dir = plan.dir;
-  if (isWin()) {
-    const stamp = Date.now();
-    const bat = path.join(os.tmpdir(), `ael-uninstall-${stamp}.cmd`);
-    // 不要用 tasklist 判断「进程还在不在」：镜像名带空格、tasklist 只显示 25 个字符，
-    // find 匹配极不稳定——实测会一直判成「还在跑」，卡死在循环里，rmdir 根本执行不到，
-    // 程序目录一个文件都不少，%TEMP% 里那个 cmd 永远挂着。
-    // 改成直接死磕：删不掉就等一下再删，最多 90 次（约 3 分钟），删掉就收工。
-    // 间隙用 ping 而不是 timeout：stdio 被忽略时 timeout 会直接报错返回，等于没等。
-    const lines = [
-      '@echo off',
-      'setlocal',
-      ':kill',
-      'for /l %%i in (1,1,90) do (',
-      `  rmdir /s /q "${dir}" 2>nul`,
-      `  if not exist "${dir}" goto done`,
-      '  ping -n 2 127.0.0.1 >nul',
-      ')',
-      ':done',
-      `del /f /q "${path.join(os.tmpdir(), `ael-uninstall-${stamp}.vbs`)}" 2>nul`,
-      'del /f /q "%~f0" 2>nul',
-    ].join('\r\n');
-    // 用 wscript 以「完全隐藏」的窗口状态去跑这个批处理：
-    // 直接 spawn cmd.exe 就算 windowsHide 也会闪一个黑底控制台，卸载时很难看。
-    const vbs = path.join(os.tmpdir(), `ael-uninstall-${stamp}.vbs`);
-    const vbsText = `CreateObject("WScript.Shell").Run "cmd /c ""${bat}""", 0, False\r\n`;
-    try {
-      fs.writeFileSync(bat, lines, 'utf8');
-      fs.writeFileSync(vbs, vbsText, 'utf8');
-      spawn('wscript.exe', [vbs], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    } catch {
-      try { spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
-    }
-  }
+  // 程序目录不能在自己还在跑的时候删：记下来，等向导窗口关掉、进程退出后
+  // 再由 spawnCleanup() 起一段隐藏批处理去删（见下）。
+  if (isWin() && !pendingCleanupDir) pendingCleanupDir = dir;
   onProgress(1, '卸载完成');
   return { removed: steps.map((s) => s.key), keptData: !deleteData && exists(plan.dataRoot) };
+}
+
+/** 卸载时记下的「退出后再删」目录 */
+let pendingCleanupDir = null;
+
+/** 起一段隐藏的批处理：先按镜像名杀一遍残留实例（兜底），再死磕 rmdir，删干净即收工。
+ *  必须在进程即将退出时调用——安装目录里的 exe 被自己占着，活着的时候删不掉。 */
+function spawnCleanup(dirOverride = null) {
+  const dir = dirOverride || pendingCleanupDir;
+  pendingCleanupDir = null;
+  if (!isWin() || !dir) return false;
+  const stamp = Date.now();
+  const bat = path.join(os.tmpdir(), `ael-uninstall-${stamp}.cmd`);
+  const vbs = path.join(os.tmpdir(), `ael-uninstall-${stamp}.vbs`);
+  const lines = [
+    '@echo off',
+    'setlocal',
+    `taskkill /f /fi "IMAGENAME eq ${APP_EXE}" >nul 2>nul`,
+    ':kill',
+    'for /l %%i in (1,1,90) do (',
+    `  rmdir /s /q "${dir}" 2>nul`,
+    `  if not exist "${dir}" goto done`,
+    '  ping -n 2 127.0.0.1 >nul',
+    ')',
+    ':done',
+    `del /f /q "${vbs}" 2>nul`,
+    'del /f /q "%~f0" 2>nul',
+  ].join('\r\n');
+  const vbsText = 'CreateObject("WScript.Shell").Run "cmd /c ""' + bat + '""", 0, False\r\n';
+  try {
+    fs.writeFileSync(bat, lines, 'utf8');
+    fs.writeFileSync(vbs, vbsText, 'utf8');
+    spawn('wscript.exe', [vbs], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    return true;
+  } catch {
+    try { spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true; } catch { return false; }
+  }
 }
 
 /** 玩家在设置里迁移了数据目录：把两份标记里的 dataRoot 一起改掉，卸载才不会认错地方 */
@@ -417,6 +427,6 @@ function setDataRoot(dir) {
 }
 
 module.exports = {
-  APP_EXE, MARK, setDataRoot, freeBytes, exeDir, installedMark, installedInfo, markHome, appDataHome, defaultTarget, desktopPath, startMenuPath,
+  APP_EXE, MARK, setDataRoot, spawnCleanup, freeBytes, exeDir, installedMark, installedInfo, markHome, appDataHome, defaultTarget, desktopPath, startMenuPath,
   install, uninstall, uninstallPlan, dirSize, defaultInstallDir: defaultTarget,
 };
