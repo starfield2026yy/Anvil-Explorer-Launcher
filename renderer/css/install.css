@@ -17,8 +17,13 @@ html, body.wiz-body { height: 100%; }
 .wiz-tint { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12,14,18,.28), rgba(12,14,18,.5)); }
 
 .wiz-dragbar { position: fixed; top: 0; left: 0; right: 0; height: 34px; -webkit-app-region: drag; z-index: 30; }
-.wiz-win { position: fixed; top: 8px; right: 10px; display: flex; gap: 6px; z-index: 31; }
+.wiz-win {
+  position: fixed; top: 8px; right: 10px; display: flex; gap: 6px; z-index: 31;
+  /* 拖拽区就在下面一层：这里必须显式标成不拖窗口，否则某些机器上第一次点击会被当成「激活窗口」吞掉 */
+  -webkit-app-region: no-drag;
+}
 .wiz-win .win-btn {
+  -webkit-app-region: no-drag; pointer-events: auto;
   width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer;
   display: grid; place-items: center;
   background: rgba(255,255,255,.55); color: #2a2c31;

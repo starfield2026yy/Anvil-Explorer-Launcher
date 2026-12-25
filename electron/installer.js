@@ -61,10 +61,19 @@ function startMenuPath() {
 }
 
 function freeBytes(dir) {
-  try {
-    const s = fs.statfsSync(dir);
-    return s.bavail * s.bsize;
-  } catch { return null; }
+  // 目标是「还没建出来」的安装目录时，statfsSync 会直接抛，界面上就成了「还剩 —」
+  let d = dir;
+  for (let i = 0; i < 8 && d; i++) {
+    try {
+      const s = fs.statfsSync(d);
+      return s.bavail * s.bsize;
+    } catch {
+      const up = path.dirname(d);
+      if (!up || up === d) break;
+      d = up;
+    }
+  }
+  try { const s = fs.statfsSync(os.tmpdir()); return s.bavail * s.bsize; } catch { return null; }
 }
 
 function hasGameData(dir) {
@@ -162,6 +171,23 @@ function copyList(src, target) {
   return entries;
 }
 
+/** 目录复制必须走 robocopy。
+ *  Electron 运行时的 fs 被 asar 补丁包过：cpSync 遇到 resources\app.asar 会当目录去 opendir，
+ *  抛 ENOTDIR / 卡在 2%；而且失败时已经建出空目录，重试再报 EEXIST。
+ *  同一个 cpSync 用纯 node 跑是好的，只有打包后的 exe 会炸。
+ *  robocopy 的退出码 0–8 都算成功（1=复制了、2=目标有额外文件、3=1+2…），大于 8 才是真失败。 */
+function copyDir(from, to) {
+  return new Promise((resolve, reject) => {
+    execFile('robocopy', [from, to, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'], { windowsHide: true }, (err, stdout, stderr) => {
+      if (!err) return resolve();
+      const code = typeof err.code === 'number' ? err.code : null;
+      if (code === null) return reject(new Error(`调用 robocopy 失败：${err.message}`));
+      if (code > 8) return reject(new Error(String(stderr || stdout || `robocopy 退出码 ${code}`).trim().split(/\r?\n/).slice(-3).join(' ')));
+      resolve();
+    });
+  });
+}
+
 async function install({ target, dataRoot: wantData, desktopShortcut = true, startMenuShortcut = true, language = 'zh-CN', version }, onProgress = () => {}) {
   const src = exeDir();
   const dst = target || defaultTarget();
@@ -181,7 +207,8 @@ async function install({ target, dataRoot: wantData, desktopShortcut = true, sta
   for (const e of entries) {
     onProgress(0.02 + 0.8 * (done / totalUnits), `复制 ${e.name}`);
     try {
-      fs.cpSync(e.from, e.to, { recursive: true, force: true, dereference: false });
+      if (e.dir) await copyDir(e.from, e.to);
+      else fs.copyFileSync(e.from, e.to);
     } catch (err) {
       throw new Error(`复制 ${e.name} 失败：${err.message}`);
     }
@@ -322,6 +349,6 @@ function setDataRoot(dir) {
 }
 
 module.exports = {
-  APP_EXE, MARK, setDataRoot, exeDir, installedMark, installedInfo, markHome, appDataHome, defaultTarget, desktopPath, startMenuPath,
+  APP_EXE, MARK, setDataRoot, freeBytes, exeDir, installedMark, installedInfo, markHome, appDataHome, defaultTarget, desktopPath, startMenuPath,
   install, uninstall, uninstallPlan, dirSize, defaultInstallDir: defaultTarget,
 };

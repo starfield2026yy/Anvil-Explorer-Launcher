@@ -2257,7 +2257,9 @@ function registerInstallerIpc() {
       startMenu: setupWizard.startMenuPath(),
       wallpaperUrl,
       needBytes: setupWizard.dirSize(src),
-      freeBytes: (() => { try { const s = fs.statfsSync(setupWizard.defaultTarget()); return s.bavail * s.bsize; } catch { return null; } })(),
+      // 默认安装目录还没建出来时 statfsSync 会抛（Electron 的 fs 不认不存在的路径），
+      // 交给 installer.freeBytes 往上找最近的已存在目录
+      freeBytes: setupWizard.freeBytes(setupWizard.defaultTarget()),
       installed: !!(setupWizard.installedInfo ? setupWizard.installedInfo() : setupWizard.installedMark()),
     };
   });
@@ -2313,7 +2315,14 @@ function registerInstallerIpc() {
     return out;
   });
 
-  ipcMain.handle('setup:quit', () => { app.quit(); return true; });
+  // 关闭向导：window.destroy() + app.exit()，不走 app.quit() 那套优雅退出
+  // （向导模式没有 store、没有 httpServer 的收尾要等，quit 有时会被残留句柄拖住）
+  const quitWizard = () => {
+    try { if (installerWin && !installerWin.isDestroyed()) installerWin.destroy(); } catch {}
+    setTimeout(() => { try { app.exit(0); } catch { process.exit(0); } }, 60);
+  };
+  ipcMain.handle('setup:quit', () => { quitWizard(); return true; });
+  ipcMain.on('setup:quit', () => quitWizard());
   ipcMain.on('setup:minimize', () => { try { if (installerWin) installerWin.minimize(); } catch {} });
 }
 
@@ -2338,11 +2347,24 @@ async function startInstallerWindow(mode) {
     },
   });
   installerWin.loadURL(`http://127.0.0.1:${port}/install.html?mode=${mode}`);
-  installerWin.once('ready-to-show', () => installerWin.show());
+  installerWin.once('ready-to-show', () => { installerWin.show(); installerWin.focus(); });
   installerWin.on('closed', () => {
     installerWin = null;
     if (httpServer) { try { httpServer.close(); } catch {} }
   });
+}
+
+/** --uninstall --quiet：不开窗口、不建 store，直接删。数据默认保留，加 --purge-data 才删存档。 */
+async function silentUninstall() {
+  const purge = process.argv.includes('--purge-data') || process.argv.includes('--purge');
+  try {
+    await setupWizard.uninstall({ deleteData: purge }, () => {});
+  } catch (e) {
+    console.error('[ael] 静默卸载失败：' + (e && e.message ? e.message : e));
+    process.exitCode = 1;
+  }
+  // 自删除批处理要先看到进程退出，这里给一点余量
+  setTimeout(() => app.quit(), 300);
 }
 
 app.whenReady().then(async () => {
@@ -2352,7 +2374,11 @@ app.whenReady().then(async () => {
   // 普通便携版、已经装好的那份都不会进这里。
   const portableFile = process.env.PORTABLE_EXECUTABLE_FILE || '';
   const isSetupExe = /setup/i.test(path.basename(portableFile));
-  if (argv.includes('--uninstall')) return startInstallerWindow('uninstall');
+  if (argv.includes('--uninstall')) {
+    // 控制面板里的 QuietUninstallString 带 --quiet：静默卸载，不弹窗口
+    if (argv.includes('--quiet')) return silentUninstall();
+    return startInstallerWindow('uninstall');
+  }
   if (argv.includes('--setup') || isSetupExe) return startInstallerWindow('install');
   store = new Store(path.join(userRoot(), 'config.json'), DEFAULTS);
   fs.mkdirSync(path.join(userRoot(), 'media'), { recursive: true });

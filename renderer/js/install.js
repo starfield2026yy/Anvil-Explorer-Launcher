@@ -507,8 +507,22 @@ async function doUninstall(deleteData, plan) {
 
 /* ---------------- 启动 ---------------- */
 
-document.getElementById('wizClose').addEventListener('click', () => W.quit());
+// 关闭：先让主进程退，退不动就直接关窗口——两条路都堵上才叫「能用」
+function quitNow() {
+  let done = false;
+  try { Promise.resolve(W.quit()).then(() => { done = true; }); } catch { /* 主进程没接住就往下走 */ }
+  setTimeout(() => {
+    if (done) return;
+    try { window.close(); } catch {}
+    setTimeout(() => { try { location.replace('about:blank'); } catch {} }, 200);
+  }, 450);
+}
+document.getElementById('wizClose').addEventListener('click', quitNow);
 document.getElementById('wizMin').addEventListener('click', () => W.minimize());
+// Esc 也能关（安装中除外，避免手滑）
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !document.querySelector('.wiz-bar')) quitNow();
+});
 
 (async () => {
   try {

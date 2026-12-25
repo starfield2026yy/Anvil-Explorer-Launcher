@@ -5,7 +5,23 @@
 **版本号规则**：对外版本 `主.次.修订`（`package.json` 的 `version`，从 `1.0.0` 起），每轮交付手动递增；
 「构建 N」（`## vN` 里最大的 N）是第几轮交付，由本文件自动推导，不需要另维护常量。
 三段各管一件事：**主** = 不兼容（配置/数据结构改到旧版读不了），**次** = 新功能，**修订** = 修 bug。所以这一轮加了「拖进窗口导入整合包」这种新东西，就进位到 `1.10.0`（构建 86），紧跟的兜底修复是 `1.10.1`（构建 87）——之前把新功能塞进 `1.9.x` 是错的。
-当前：**v1.13.1 · 构建 92**。
+当前：**v1.13.3 · 构建 94**。
+
+## v94 · 向导右上角的 X 关不掉
+- 现象：点关闭没反应，窗口还在。按钮事件本身是通的（预览页点一下确实进到了 `W.quit()`），卡在主进程收尾：`app.quit()` 在向导模式里偶尔被残留句柄拖住，玩家就只看到「点了没用」。
+- 主进程改成 `quitWizard()`：先 `installerWin.destroy()`，60ms 后 `app.exit(0)`（拿不到就 `process.exit(0)`），不再走优雅退出那条路；`setup:quit` 同时挂 `ipcMain.handle` 和 `ipcMain.on` 两条通道，`invoke`/`send` 都接得住。
+- 渲染层加兜底 `quitNow()`：调完主进程 450ms 还没走，就自己 `window.close()`，再不行跳 `about:blank`——不指望单一路径。
+- 顺手两处保险：`.wiz-win` 与里面的按钮显式 `-webkit-app-region: no-drag`（拖拽区就在下面一层，某些机器上第一次点击会被当成「激活窗口」吞掉）；窗口 `ready-to-show` 时 `show()` 之后补 `focus()`。
+- 另外加了 Esc 关闭（检测到 `.wiz-bar`，也就是正在装的时候不响应，避免手滑打断）。
+- 验证：预览页点 X，事件确实触发；`node --check` 两个文件全过。真实退出行为要在 Windows 上看。
+
+## v93 · 打包后的 exe 里装不动（ENOTDIR / opendir app.asar）＋静默卸载是假的
+- **致命**：安装时逐项 `fs.cpSync(..., {recursive:true})` 复制程序目录。Electron 运行时的 `fs` 被 asar 补丁包过，碰到 `resources\app.asar` 会按目录去 `opendir`，抛 `ENOTDIR: not a directory, opendir`，进度卡在 2%；重试还会因为上次已经建出空目录而报 `EEXIST`。纯 node 跑同一段代码不会复现，只有打包后的 exe 会炸（玩家实测三次换新目录稳定复现，不是杀软）。
+  改成：**目录走 `robocopy /E /NFL /NDL /NJH /NJS /R:2 /W:1`，文件走 `fs.copyFileSync`**。robocopy 退出码 0–8 视为成功（1=复制了、2=目标有额外文件…），>8 才抛错，错误信息取 stderr/stdout 末尾三行。补丁是玩家自己打的，这版搬回源码。
+- 「需要约 456 MB，这个磁盘还剩 —」：`statfsSync(defaultTarget())` 在默认目录还没建出来时抛错，Electron 的 fs 不认不存在的路径。`installer.freeBytes()` 改成往上找最近的已存在祖先，再兜底 `os.tmpdir()`；`setup:info` 直接复用它。
+- 注册表写了 `QuietUninstallString = "... --uninstall --quiet"`，但主进程只判断 `--uninstall`，`--quiet` 没人处理，控制面板「静默卸载」照样弹向导。现在 `--quiet` 走 `silentUninstall()`：不开窗口、不建 store、直接 `uninstall()`，数据默认保留，加 `--purge-data` 才删；失败置退出码 1。
+- 玩家实测（Windows）：向导五步全程无错，装出的 exe SHA256 与图标版一致，vendor 六件齐，注册表四项全对，桌面/开始菜单快捷方式都在，`install.json` 双份一致，装好的程序 12 秒出窗口，安装目录不再生成 `AnvilExplorerData`。
+- 验证：`node --check` 两个文件全过；复制链路只能在 Windows 实跑，Linux 上验不了 robocopy。
 
 ## v92 · 向导壁纸跟启动器对齐；前置弹层两处补漏
 - 向导原来写死 `wallpaper3`（星空麦田），启动器内置默认是 `wallpaper1`（晨光花园），一打开向导像换了个软件。现在 CSS 默认就用 `wallpaper1`，并且 `setup:info` 会去读玩家现有的 `config.json`：只要他用的是内置壁纸，向导就换成同一张（自定义壁纸不跨进程取文件，继续用默认）。卸载向导共用同一套样式，一起对上。
